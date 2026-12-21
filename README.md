@@ -14,10 +14,14 @@ DSH 的**会话管理 + 长期记忆 + 个性化**插件：
 
 ## 想清理本地模型缓存？
 
-请用**同一作者（ccr-wer）的另一个插件**：[dsh-local-review-loop](https://github.com/ccr-wer/dsh-local-review-loop)。
-它在本地模型这块体系更全面：动态端口扫描 Ollama / llama.cpp、设置页一键清理本地 KV 缓存、
+请用**同一作者（ccr-wer）的另一个插件**：[@ccr-wer/dsh-local-review-loop](https://github.com/ccr-wer/dsh-local-review-loop)
+（npm 包名带 scope，当前 latest 为 **0.4.2**）。
+它在本地模型这块体系更全面：动态端口扫描 Ollama / llama.cpp、设置页按引擎分别清理本地 KV 缓存、
 `local_cache_clean` 工具，还能用本地模型执行、由当前会话模型验收。
 本地模型缓存相关的需求都交给它，本插件不再重复实现。
+
+安装：在 DSH 的设置 → 插件 → 添加插件里填 `@ccr-wer/dsh-local-review-loop`，
+或命令行 `npm i @ccr-wer/dsh-local-review-loop`。
 
 > 仓库：<https://github.com/ccr-wer/dsh-local-review-loop>
 

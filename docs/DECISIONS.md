@@ -1057,8 +1057,8 @@ apply 时探测关键 API，缺失就在状态卡里显示一条"与当前 DSH �
 **还没做**：包名 / 仓库名 / 配置 id 当时仍是旧名（D56 已改包名）；未发版。
 
 **对外推荐**：README 指向**同一作者（ccr-wer）**的另一个插件
-[`dsh-local-review-loop`](https://github.com/ccr-wer/dsh-local-review-loop)——本地模型扫描 /
-清理体系更全面，需要的用户去那边。
+[`@ccr-wer/dsh-local-review-loop`](https://github.com/ccr-wer/dsh-local-review-loop)（npm 包名带
+scope，2026-12-21 核对 latest 0.4.2）——本地模型扫描 / 清理体系更全面，需要的用户去那边。
 
 ## D56. 改名 `dsh-memory-desk`（0.29.0）
 
