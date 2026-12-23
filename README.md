@@ -177,6 +177,10 @@ Plugins → Add plugin → 选本目录
   模型可直接 `lifecycle_memory_edit` 改写过时条目（旧版本留档）、`lifecycle_memory_forget`
   忘掉无用条目（只打标记、留审计痕迹），共享层仍需你在面板点头。
   `promptBytes: 0` 可关掉截断让全部条目进 prompt——配合动态编辑，不需要预算挤掉。
+- **写入 / 整理闭环**：注入说明里带「收尾」要求（最终答复前回看任务，把新的长期结论、
+  修正或合并落到记忆，不等用户提醒）与「完成实质工作后」的写入触发；预算挤掉条目时，
+  提示模型先检索，并顺手用 `lifecycle_memory_edit` 合并 / 改写、`lifecycle_memory_forget`
+  忘掉过时条目，把更常用的留在预算内。
 
 ## HTTP 接口
 
