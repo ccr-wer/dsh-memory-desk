@@ -160,6 +160,7 @@ Plugins → Add plugin → 选本目录
       baseUrl: http://127.0.0.1:11434
       # apiKey: sk-...                 # openai 时用
       # timeoutMs: 5000
+      # minCosine: 0.3                # 语义命中最低余弦；本地模型噪声大可调到 0.5 左右
     compactionSummary:                # 上下文压缩后自动生成记忆摘要（D59）
       enabled: true                   # false = 关闭
       maxChars: 500                   # 硬上限（Unicode 字符数），超出截断并补 …
@@ -177,6 +178,10 @@ Plugins → Add plugin → 选本目录
 - **只用来排序 / 召回**：字面匹配永远保留，语义只补“换说法”的命中；写入去重还是字面规则，
   不依赖 embedding。向量缓存落 `<rootDir>/memory/embeddings.json`，带 `kind:model` 指纹，
   换模型整批作废重算。
+- **阈值可调**：`embedding.minCosine`（默认 0.3）控制纯语义命中的余弦下限，检索和注入排序共用；
+  本地小模型对无关文本也可能给 0.35~0.45 的分数，建议实测后调到 0.5 左右。
+  也可以用 `kind: openai` 指向本机运行的 OpenAI 兼容 embedding 服务（如 llama.cpp / ONNX 服务），
+  `baseUrl: http://127.0.0.1:8091/v1`、无需 `apiKey`。
 - **条数不再等于预算浪费**：注入的每条记忆开头带 `[短id]`（如 `[83ee25fc]`），
   模型可直接 `lifecycle_memory_edit` 改写过时条目（旧版本留档）、`lifecycle_memory_forget`
   忘掉无用条目（只打标记、留审计痕迹），共享层仍需你在面板点头。
@@ -282,12 +287,12 @@ Plugins → Add plugin → 选本目录
 ## 测试
 
 ```bash
-node --test --test-isolation=none   # 164 项，164 pass / 0 skip
+node --test --test-isolation=none   # 165 项，165 pass / 0 skip
 ```
 
 覆盖：M/N 记忆归属与消重，G 写入/检索/使用说明，Q 注入排序与丢弃可见，H 宿主接入，
 W 会话 HTTP 接口与回收站，Z 会话存储，R/F 用户设定，Y/J 记忆面板与提议队列，
-VEC/EDIT 向量检索与动态编辑，CS 压缩摘要，U web 传输层（认证 / 路由 / 错误），C Client 半边。
+VEC/EDIT 向量检索（含阈值可配）与动态编辑，CS 压缩摘要，U web 传输层（认证 / 路由 / 错误），C Client 半边。
 
 > 界面验收分两半：`node --test` 只证明接线与文案；卡片是否真的长在页面上，
 > 必须在装好的界面里看。

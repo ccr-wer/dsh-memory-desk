@@ -1199,6 +1199,31 @@ summary+end 成功/失败/缺 end 分支、LLM 失败降级、enabled=false 不�
 （需要长会话或 `/compact` 实测）；`llm.stream` 的摘要调用会在真实压缩后多花一次模型请求（失败
 降级不会）；版本号仍 0.30.0（待发版时升，README 标注待发布）。
 
+## D60. 本机本地 embedding 部署与可调阈值（待发布）
+
+**触发**：用户要可本地部署的 embedding，不用云端 key。
+
+**部署**（Windows，无 NVIDIA GPU，CPU Intel Core 5 210H / 32GB）：
+
+- 引擎选择：不装 1.8GB 的 Ollama；用 **@huggingface/transformers 4.3.2 + onnxruntime-node**
+  跑 ONNX embedding，包在 `D:\scnet\local-embedding\`，起一个 OpenAI 兼容的本地 HTTP 服务
+  `server.mjs`（只听 `127.0.0.1:8091`，`POST /v1/embeddings` + `GET /health`，CLS pooling + normalize，
+  max_length 512）。模型 `Xenova/bge-small-zh-v1.5`（中文优化、512 维）；权重从 hf-mirror 分块并行下载，
+  验证 sha256 与 HF LFS 一致；模型文件在 `models\Xenova\bge-small-zh-v1.5\onnx\model_quantized.onnx`。
+- 持久化：`run-hidden.vbs` 隐藏启动 `node server.mjs`，并复制到用户 Startup
+  （`DSH-Local-Embedding.vbs`），登录后自动起；现在已作为 detached 进程运行，`/health` 返回
+  `{"ok":true,"model":"bge-small-zh-v1.5","dims":512}`。
+- profile 配置：`cordis.patch.yml` 追加 `id: memory-desk` 的 `config.embedding`：
+  `{ kind: 'openai', model: 'bge-small-zh-v1.5', baseUrl: 'http://127.0.0.1:8091/v1', timeoutMs: 15000, minCosine: 0.5 }`
+  （备份 `.bak-before-embedding-20261227`）；重载后真实 `lifecycle_memory_search` 返回 `语义命中`。
+- 实测：本地推理 4ms 左右/条；bge-small-zh 对无关文本也给 0.37~0.46 的余弦，默认 0.3 会把无关条目
+  都算语义命中，因此把阈值做成可配 `config.embedding.minCosine`（默认仍 0.3，向后兼容），
+  `memory-store.search/render` 共用该下限，本机 profile 设 0.5。
+
+**测试**：新增 VEC7（minCosine 可配，低于阈值不命中；默认值保持 0.3）；全量 165 项 165 pass。
+**注意**：本地服务不随 npm 包发布；换机器需重新装 `@huggingface/transformers` 并下载模型；
+启动脚本/服务路径记录在本工作区记忆里。版本号仍 0.30.0。
+
 ## T11. 非 macOS 尚未做过真机显存断言
 
 采样器补齐后，Windows/Linux 的解析逻辑有单元测试覆盖，但**没有在真机上验证过“删除会话 -> 显存真的掉下来”**。V2/V2b 在非 macOS 上 skip，这是目前唯一跑过真实下降断言的平台。

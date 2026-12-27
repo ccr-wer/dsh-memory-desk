@@ -117,6 +117,20 @@ test('VEC6 配了向量且能命中：换说法的同义条目也能搜出来', 
   assert.equal(r.semantic, true);
 });
 
+test('VEC7 minCosine 可配：低于阈值的语义相似不算命中（本地模型可调阈值）', async () => {
+  const fetchImpl = fakeFetch({ 条目甲: [1, 0], 查询乙: [0.8, 0.6], __default: [0, 1] });
+  const runtime = new HostRuntime({
+    rootDir: tmpRoot(),
+    workspaceId: 'C:\\ws',
+    config: { embedding: { model: 'm', minCosine: 0.9 }, fetchImpl },
+  });
+  runtime.memory.addUserEntry({ scope: 'workspace', workspaceId: 'C:\\ws', text: '条目甲' });
+  const r = await runtime.searchMemory({ query: '查询乙', workspaceId: 'C:\\ws' });
+  assert.equal(r.items.length, 0, '余弦 0.8 低于 minCosine 0.9，不应语义命中');
+  assert.equal(normalizeEmbeddingConfig({ model: 'm', minCosine: 0.9 }).minCosine, 0.9);
+  assert.equal(normalizeEmbeddingConfig({ model: 'm' }).minCosine, EMBEDDING_MIN_COSINE);
+});
+
 // ---------------------------------------------------------------- 编辑 / 忘掉
 
 test('EDIT1 模型按 id 改写工作区条目：新版本 supersedes 旧的，短的 8 位前缀可用', async () => {
