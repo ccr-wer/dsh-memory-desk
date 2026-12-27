@@ -305,3 +305,43 @@ test('Y9 接受 edit / forget 提议：分别走改写与忘掉，不是新增�
   assert.equal(runtime.memory.list({ scope: 'shared' }).length, 0, '忘掉后不再出现在有效列表');
   assert.ok(runtime.memory.get(active[0].id).forgottenAt > 0);
 });
+
+test('Y10 一键清理历史版本：需要 confirm，物理移除被取代/忘掉的条目', async () => {
+  const { runtime } = makeRuntime();
+  runtime.memory.addUserEntry({ scope: 'workspace', workspaceId: 'ws-mem', text: '旧版本规则' });
+  const old = runtime.memory.list({ scope: 'workspace', workspaceId: 'ws-mem' })[0];
+  runtime.memory.editEntry(old.id, { text: '新版本规则', author: 'user' });
+  runtime.memory.addUserEntry({ scope: 'workspace', workspaceId: 'ws-mem', text: '要忘掉的旧规则' });
+  const toForget = runtime.memory.list({ scope: 'workspace', workspaceId: 'ws-mem' }).find((e) => e.text === '要忘掉的旧规则');
+  runtime.memory.forgetEntry(toForget.id, { author: 'model' });
+  runtime.memory.addUserEntry({ scope: 'workspace', workspaceId: 'ws-mem', text: '要保留的活跃规则' });
+  const route = captureRoute(runtime);
+
+  const before = (await call(route, makeReq())).json().result;
+  assert.equal(before.history.history, 2, '面板应能看到 2 条历史版本');
+  const refused = await call(
+    route,
+    makeReq({ method: 'POST', url: `${ROUTE_BASE}/memory/history/prune`, body: JSON.stringify({}) }),
+  );
+  assert.equal(refused.statusCode, 400);
+  assert.equal(runtime.memory.historyStats().history, 2, '未确认不能清理');
+
+  const res = await call(
+    route,
+    makeReq({ method: 'POST', url: `${ROUTE_BASE}/memory/history/prune`, body: JSON.stringify({ confirm: true }) }),
+  );
+  assert.equal(res.statusCode, 200);
+  const body = res.json().result;
+  assert.equal(body.removed, 2);
+  assert.equal(body.superseded, 1);
+  assert.equal(body.forgotten, 1);
+  assert.ok(body.freedBytes > 0);
+  assert.equal(runtime.memory.historyStats().history, 0);
+  const active = runtime.memory.list({ scope: 'workspace', workspaceId: 'ws-mem' });
+  assert.deepEqual(active.map((e) => e.text).sort(), ['新版本规则', '要保留的活跃规则'].sort());
+  assert.equal(
+    active.find((e) => e.text === '新版本规则').supersedes,
+    null,
+    '旧版本被清掉后，活跃条目的悬空引用也要清',
+  );
+});

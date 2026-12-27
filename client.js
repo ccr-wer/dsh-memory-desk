@@ -98,6 +98,7 @@ window.__ModuleLoader__.load({
       'memory.author.model': '模型提议',
       'memory.author.promoted': '自动升级',
       'memory.author.compaction': '压缩摘要',
+      'memory.author.maintenance': '自动整理',
       'memory.conflict': '与另一条冲突',
       'memory.updated': '更新于 {time}',
       'memory.budget': '注入预算：共享 {shared} / 工作区 {workspace}（0 表示不限）',
@@ -125,6 +126,11 @@ window.__ModuleLoader__.load({
       'memory.current': '当前',
       'memory.embedding': '向量检索：{model}',
       'memory.embedding.off': '向量检索：未配置',
+      'memory.historyHint': '历史版本 {n} 条 · 数据文件 {size}（只清理已取代/已忘掉的旧记录，不影响当前记忆）',
+      'memory.cleanHistory': '清理历史版本',
+      'memory.historyConfirm': '确认清理 {n} 条历史版本？旧版本将永久删除，无法恢复。',
+      'memory.confirmClean': '确认清理',
+      'memory.historyCleaned': '已清理 {n} 条历史版本，释放 {size}。',
     };
 
     const en = {
@@ -192,6 +198,7 @@ window.__ModuleLoader__.load({
       'memory.author.model': 'Model proposal',
       'memory.author.promoted': 'Promoted',
       'memory.author.compaction': 'Compaction summary',
+      'memory.author.maintenance': 'Auto-cleaned',
       'memory.conflict': 'Conflicts with another entry',
       'memory.updated': 'Updated {time}',
       'memory.budget': 'Prompt budget: shared {shared} / workspace {workspace} (0 means unlimited)',
@@ -219,6 +226,11 @@ window.__ModuleLoader__.load({
       'memory.current': 'Current',
       'memory.embedding': 'Embeddings: {model}',
       'memory.embedding.off': 'Embeddings: off',
+      'memory.historyHint': '{n} history entries · data file {size} (only superseded/forgotten records; active memory is kept)',
+      'memory.cleanHistory': 'Clean history',
+      'memory.historyConfirm': 'Remove {n} history entries? Old versions will be permanently deleted.',
+      'memory.confirmClean': 'Confirm clean',
+      'memory.historyCleaned': 'Removed {n} history entries, freed {size}.',
     };
 
     const CSS = [
@@ -981,6 +993,7 @@ window.__ModuleLoader__.load({
       const [q, setQ] = React.useState('');
       const [composers, setComposers] = React.useState({});
       const [pendingId, setPendingId] = React.useState(null);
+      const [confirmHistory, setConfirmHistory] = React.useState(false);
       const alive = React.useRef(true);
 
       React.useEffect(() => {
@@ -1075,6 +1088,16 @@ window.__ModuleLoader__.load({
           if (alive.current) setPendingId(null);
         });
 
+      const cleanHistory = () =>
+        act(async () => {
+          const result = await request('POST', '/memory/history/prune', { confirm: true });
+          if (alive.current) setConfirmHistory(false);
+          return t('memory.historyCleaned', {
+            n: result?.removed ?? 0,
+            size: formatSize(result?.freedBytes ?? 0),
+          });
+        });
+
       const acceptProposal = (item) =>
         act(async () => {
           await request('POST', '/memory/pending/accept', { id: item.id });
@@ -1089,6 +1112,7 @@ window.__ModuleLoader__.load({
         if (author === 'user') return t('memory.author.user');
         if (author === 'promoted') return t('memory.author.promoted');
         if (author === 'compaction') return t('memory.author.compaction');
+        if (author === 'maintenance') return t('memory.author.maintenance');
         return t('memory.author.model');
       };
 
@@ -1215,6 +1239,11 @@ window.__ModuleLoader__.load({
 
       const sharedPending = data?.shared?.pending ?? [];
       const sharedEntries = data?.shared?.entries ?? [];
+      const formatSize = (n) => {
+        const bytes = Math.max(0, Number(n) || 0);
+        if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+        return `${(bytes / 1024).toFixed(1)} KB`;
+      };
 
       // 检索：面板内实时过滤（不请求后端，数据已经全在手里）。
       // 空搜索词时原样展示；有搜索词时只留命中项，并显示「匹配 N 条」。
@@ -1338,6 +1367,64 @@ window.__ModuleLoader__.load({
                       data.embedding.enabled
                         ? t('memory.embedding', { model: `${data.embedding.kind}:${data.embedding.model}` })
                         : t('memory.embedding.off'),
+                    )
+                  : null,
+                data?.history && data.history.history > 0
+                  ? h(
+                      'p',
+                      { className: 'lc-formHint', 'data-lc-history': '1' },
+                      confirmHistory
+                        ? h(
+                            'span',
+                            null,
+                            h('span', null, t('memory.historyConfirm', { n: data.history.history })),
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'lc-btn lc-danger',
+                                disabled: busy,
+                                onClick: () => void cleanHistory(),
+                              },
+                              t('memory.confirmClean'),
+                            ),
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'lc-btn',
+                                disabled: busy,
+                                onClick: () => setConfirmHistory(false),
+                              },
+                              t('memory.cancel'),
+                            ),
+                          )
+                        : h(
+                            'span',
+                            null,
+                            h(
+                              'span',
+                              null,
+                              t('memory.historyHint', {
+                                n: data.history.history,
+                                size: formatSize(data.history.fileBytes),
+                              }),
+                            ),
+                            h(
+                              'button',
+                              {
+                                type: 'button',
+                                className: 'lc-btn',
+                                disabled: busy,
+                                'data-lc-action': 'clean-history',
+                                onClick: () => {
+                                  setConfirmHistory(true);
+                                  setNotice(null);
+                                },
+                              },
+                              t('memory.cleanHistory'),
+                            ),
+                          ),
                     )
                   : null,
                 // 上一次真实注入的情况：被预算挤掉几条，让“记了但没生效”可见。

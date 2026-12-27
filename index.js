@@ -12,6 +12,7 @@
  *   4. 侧栏「个性化」面板 —— 称呼 / 名字 / 风格 / 指令 / 人设，只有用户能写
  *   5. 侧栏「记忆」面板 —— 共享 + 各工作区条目、模型提议待确认
  *   6. 上下文压缩摘要 —— 压缩成功后自动提炼成一条受字数限制的工作区记忆（D59）
+ *   7. 自动大扫除合并 + 一键清理历史版本 —— 工作区记忆超阈值自动整理，旧版本可清（D61）
  *
  * 0.29.0 起不再管理本地模型 KV 缓存（D55）：引擎探测、清理闸门、租约、
  * 清理用压缩钩子、会话监听和对应 UI 全部移除；0.30.x 的压缩钩子只用于摘要记忆（D59）。
@@ -31,6 +32,7 @@ import {
 } from './lib/host/tools.js';
 import { registerWebApi } from './lib/host/web-api.js';
 import { installCompactionSummary } from './lib/host/compaction-summary.js';
+import { installMemoryMaintenance } from './lib/host/maintenance.js';
 
 /** 只要 tools 服务；systemPrompt / webServer 是可选的，用 ctx.inject 单独接。 */
 export const inject = ['tools'];
@@ -128,7 +130,7 @@ export function apply(ctx, config = {}) {
   };
 
   const boot = () => {
-    const disposers = [registerTools(), installCompactionSummary(ctx, runtime)];
+    const disposers = [registerTools(), installCompactionSummary(ctx, runtime), installMemoryMaintenance(ctx, runtime)];
     return () => {
       for (const dispose of disposers.reverse()) {
         try {

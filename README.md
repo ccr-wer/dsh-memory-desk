@@ -55,6 +55,8 @@ Plugins → Add plugin → 选本目录
 | 记忆检索 | 自动 | 注入时按当前问题排序；预算挤掉的条数在面板里可见，并被提示去搜 |
 | 记忆注入 | 自动 | 共享层进全局 prompt，工作区层按会话 cwd 注入；条目带 `[短id]` 让模型能直接改写 / 忘掉；始终附带使用说明 |
 | 压缩摘要 | 自动 | 上下文压缩成功后自动再提炼一遍，写成一条不超过 `maxChars` 的工作区记忆；每个工作区只留最新一条，旧的 supersedes 留档 |
+| 自动大扫除合并 | 自动 | 工作区活跃记忆超过条数/字节阈值时，用当前模型合并去重成更少的条目；旧的 supersedes 留档；共享层不自动改 |
+| 历史版本清理 | 侧栏「记忆」/接口 | 一键物理删除 superseded/forgotten 旧条目，释放磁盘；活跃条目不动 |
 
 ## 界面
 
@@ -164,6 +166,15 @@ Plugins → Add plugin → 选本目录
     compactionSummary:                # 上下文压缩后自动生成记忆摘要（D59）
       enabled: true                   # false = 关闭
       maxChars: 500                   # 硬上限（Unicode 字符数），超出截断并补 …
+    maintenance:                      # 自动大扫除合并（D61）；不配 = 开启，阈值默认 40 条 / 30KB
+      enabled: true                   # false = 关闭自动整理
+      maxEntries: 40                  # 单个工作区活跃条数超过就合并
+      maxBytes: 30000                 # 单个工作区活跃条目字节超过就合并
+      entryMaxChars: 300              # 整理后每条最多字数
+      checkIntervalMs: 21600000       # 定时检查（默认 6h）；0 = 不定时
+      debounceMs: 5000                # turn/compaction 结束后的防抖窗口
+      # provider: workbuddy           # 可选：显式指定整理模型；不填用当前默认模型
+      # model: kimi-k3.2-flash
 ```
 
 0.29.0 起不再读取 `ownership` / `engine` / `releaseOnDelete` / `releaseOnCompact` /
@@ -207,6 +218,17 @@ Plugins → Add plugin → 选本目录
 - **检索提示（对照 WorkBuddy）**：`lifecycle_memory_search` 说明与 `MEMORY_GUIDANCE` 改成
   “缺上下文时用自包含的自然语言问题召回，不相关/自洽时不要搜；记忆是背景，当前事实优先”。
 
+### 自动大扫除合并 + 一键清理历史版本（D61，待发布）
+
+- **自动大扫除**：插件启动、每轮 `turn/end`、压缩成功后的 `compaction/end` 都会防抖检查一次，
+  另按 `maintenance.checkIntervalMs` 定时检查；某个**工作区**活跃条目超过 `maxEntries`
+  或 `maxBytes` 时，把整组条目交给宿主 `llm.stream()` 合并去重成更少的条目。
+  合并只写工作区层（共享层仍须用户确认），旧条目全部 `supersededBy` 留档；
+  模型不可用/报错/输出不合法时跳过并记 diagnostics，不改记忆。
+- **一键清理历史版本**：记忆面板顶部显示「历史版本 N 条 · 数据文件 X KB」与「清理历史版本」按钮
+  （需二次确认）；也可以调接口。只物理删除 `supersededBy` / `forgottenAt` 的旧条目，
+  活跃条目不动；删除后顺手清掉活跃条目上指向已删条目的悬空 `supersedes` / `conflictsWith` 引用。
+
 ## HTTP 接口
 
 全部同源、owner-only：路由注册为 `auth: 'required'`，处理器用宿主传入的 Peer 判断
@@ -222,6 +244,7 @@ Plugins → Add plugin → 选本目录
 | `GET` | `/memory-desk/api/memory` | 共享组 + 工作区组 + 待确认提议 + 预算 |
 | `POST` | `/memory-desk/api/memory/entry` | `{ scope, workspaceId?, text }` |
 | `POST` | `/memory-desk/api/memory/entry/remove` | `{ id, confirm: true }`（可恢复被取代版本） |
+| `POST` | `/memory-desk/api/memory/history/prune` | `{ confirm: true, scope?, workspaceId? }` 清理历史版本、释放磁盘 |
 | `POST` | `/memory-desk/api/memory/pending/accept` | `{ id }` 接受提议 |
 | `POST` | `/memory-desk/api/memory/pending/reject` | `{ id }` 拒绝提议 |
 | `PUT` | `/memory-desk/api/memory/doc` | `{ workspaceId, text }`（UI 不暴露，留给库/手工） |
@@ -270,6 +293,7 @@ Plugins → Add plugin → 选本目录
 | `cordis.patch.yml` | 组合包 patch：插入一行插件条目 |
 | `lib/host/runtime.js` | 运行时：记忆文本与面板数据，个性化 / 提议存储 |
 | `lib/host/compaction-summary.js` | 上下文压缩钩子：压缩摘要再提炼 / 字数截断 / 写入记忆（D59） |
+| `lib/host/maintenance.js` | 自动大扫除合并：阈值检查 / LLM 整理 / 防抖与定时（D61） |
 | `lib/host/tools.js` | 五个记忆工具定义与文本渲染 |
 | `lib/host/web-api.js` | UI 的 HTTP 面：认证 → 路由 |
 | `lib/host/session-store.js` | 会话清单与「移到回收站」：uuid 收敛、空闲窗口、占用检测、标题读取 |
@@ -287,17 +311,18 @@ Plugins → Add plugin → 选本目录
 ## 测试
 
 ```bash
-node --test --test-isolation=none   # 165 项，165 pass / 0 skip
+node --test --test-isolation=none   # 174 项，174 pass / 0 skip
 ```
 
 覆盖：M/N 记忆归属与消重，G 写入/检索/使用说明，Q 注入排序与丢弃可见，H 宿主接入，
 W 会话 HTTP 接口与回收站，Z 会话存储，R/F 用户设定，Y/J 记忆面板与提议队列，
-VEC/EDIT 向量检索（含阈值可配）与动态编辑，CS 压缩摘要，U web 传输层（认证 / 路由 / 错误），C Client 半边。
+VEC/EDIT 向量检索（含阈值可配）与动态编辑，CS 压缩摘要，MT 自动大扫除/历史清理，
+U web 传输层（认证 / 路由 / 错误），C Client 半边。
 
 > 界面验收分两半：`node --test` 只证明接线与文案；卡片是否真的长在页面上，
 > 必须在装好的界面里看。
 
 更多取舍见 [`docs/DECISIONS.md`](docs/DECISIONS.md)（0.29.0 看 **D55 / D56**，0.30.0 看 **D57**，
-提示词闭环看 **D58**，压缩摘要看 **D59**）。
+提示词闭环看 **D58**，压缩摘要看 **D59**，本地 embedding 看 **D60**，大扫除/历史清理看 **D61**）。
 
 MIT © ccr-wer

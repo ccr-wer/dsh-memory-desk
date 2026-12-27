@@ -112,7 +112,7 @@ test('H2 apply 只订阅 agent/created 与压缩摘要用的 session/event，不
     return undefined;
   };
   apply(ctx, { rootDir: tmpRoot() });
-  assert.deepEqual(events, ['session/event', 'agent/created'], 'session/event 只用于压缩摘要，仍需 agent/created 装记忆 section');
+  assert.deepEqual(events, ['session/event', 'session/event', 'agent/created'], 'session/event 用于压缩摘要与自动大扫除，仍需 agent/created 装记忆 section');
 });
 
 test('H7 记忆注入：注册 variable 与 section，且读到已写入的共享记忆', () => {

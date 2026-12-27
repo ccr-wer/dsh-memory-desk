@@ -1223,6 +1223,60 @@ summary+end 成功/失败/缺 end 分支、LLM 失败降级、enabled=false 不�
 **注意**：本地服务不随 npm 包发布；换机器需重新装 `@huggingface/transformers` 并下载模型；
 启动脚本/服务路径记录在本工作区记忆里。版本号随本批改动升到 0.31.0 发布。
 
+## D61. 自动大扫除合并 + 一键清理历史版本（待发布）
+
+**触发**：用户问记忆太多怎么清理，得知只有预算截断和手工删除后，要求把
+「自动大扫除合并」和「一键清理历史版本磁盘瘦身」做出来。
+
+**存储层（`lib/core/memory-store.js`）**：
+
+1. `historyStats()`：统计 total/active/superseded/forgotten/history 与 prettified JSON 字节数，
+   供面板显示历史条数与数据文件大小。
+2. `pruneHistory({ scope?, workspaceId? })`：物理删除 `supersededBy` 或 `forgottenAt` 的旧条目，
+   活跃条目不动；清理后把活跃条目上指向已删条目的悬空 `supersedes`、`conflictsWith`（并清
+   conflict 标记）和 `mergedFrom` 一并清理；返回 removed/superseded/forgotten/kept/
+   bytesBefore/bytesAfter/freedBytes，重复调用幂等。
+3. `replaceWithConsolidated({ workspaceId, texts, author })`：用模型整理后的若干条文本替换一个
+   工作区全部活跃条目；与旧条目归一后相同的复用旧条目（不造重复 id），其余新建
+   `author:'maintenance'`、`kind:'consolidated-memory'` 条目；未保留的旧条目全部
+   `supersededBy = 新条目之一` 留档（仍可审计，等历史清理才真正消失）；只处理 workspace 层。
+
+**自动大扫除（`lib/host/maintenance.js`）**：
+
+- 配置 `config.maintenance = { enabled: true, maxEntries: 40, maxBytes: 30000,
+  entryMaxChars: 300, checkIntervalMs: 6h, debounceMs: 5s, checkOnStart: true,
+  provider?, model? }`；`enabled:false` 或 `maintenance:false` 关闭，`checkIntervalMs:0` 关定时。
+- 触发：安装时启动检查（防抖）+ 全局 `session/event`（`turn/end`、`compaction/end` 防抖）+
+  `setInterval` 定时轮询（timer `unref`，卸载清理）；同一时刻只跑一个维护任务，并发调用复用
+  in-flight promise。`turn/end`/`compaction/end` 能拿到会话的 `requestHeader().config` 时优先用它，
+  否则用 `config.provider/model` → `agentDefaultModel.currentSelection()` →
+  `runtime.lastSummaryRoute`（压缩摘要事件记录的路由）。
+- 扫描所有工作区活跃条目（`memory.list({scope:'workspace'})`），按 workspaceId 分桶统计条数/字节；
+  仅对超过 `maxEntries` 或 `maxBytes` 的桶调用宿主 `llm.stream()`，提示词要求“大扫除合并：
+  合并重复/同主题/过时条目，保留所有有效规则、偏好、事实、路径、命令和待办，冲突不擅自删除；
+  输出 JSON 字符串数组，最多 maxEntries 条，每条 ≤ entryMaxChars 字”。解析允许代码围栏/前后噪声，
+  去重并按 Unicode 截断；输出不合法、LLM 不可用/报错/超时都跳过并记 diagnostics，不改记忆。
+- 只自动整理工作区层；共享层改动必须走用户确认，不在后台静默改。整理后旧条目保留为历史，
+  活跃条目数下降；下一次超阈值才会再次整理。
+
+**Web API / UI**：
+
+- `GET /memory` 新增 `history`（historyStats）与 `maintenance`（归一配置）字段。
+- `POST /memory/history/prune` 要求 `{ confirm: true }`，可带 `scope`/`workspaceId`，返回
+  pruneHistory 结果；未确认返回 400 `confirm_required`。
+- 面板顶部在预算/向量状态下方显示历史版本条数与数据文件大小，提供「清理历史版本」按钮，
+  点击后进入二次确认（「确认清理 N 条 / 取消」），完成后刷新并 toast 释放字节数。
+  `author: 'maintenance'` 在面板、检索结果里显示「自动整理」。
+
+**测试**：新增 `test/memory-maintenance.test.js` MT1–MT8（配置、JSON 输出解析、pruneHistory、
+replaceWithConsolidated、超阈值 LLM 合并/不动共享与未超限工作区、未超阈值不调 LLM 与失败回滚、
+禁用配置、session/event 监听防抖）；`test/web-api-memory.test.js` 加 Y10（确认要求 + 清理结果）；
+`host-plugin` H2 更新全局 `session/event` 监听数量。全量 174 项 174 pass / 0 fail。
+
+**待发布**：代码在当前 0.31.0（已发 npm）之后新增，尚未发版；下次发布升 0.32.0。
+自动大扫除尚未在真实宿主里触发一次超阈值 LLM 调用（单测用 mock）；首次真实运行建议观察
+diagnostics / 面板历史版本数变化。
+
 ## T11. 非 macOS 尚未做过真机显存断言
 
 采样器补齐后，Windows/Linux 的解析逻辑有单元测试覆盖，但**没有在真机上验证过“删除会话 -> 显存真的掉下来”**。V2/V2b 在非 macOS 上 skip，这是目前唯一跑过真实下降断言的平台。
