@@ -1147,6 +1147,58 @@ scope，2026-12-21 核对 latest 0.4.2）——本地模型扫描 / 清理体系
 **测试**：扩展 G31（收尾 / 最终答复 / edit / forget 文案断言）与 G32（截断提示带 edit / forget），
 全量 153 项仍全过。
 
+## D59. 上下文压缩时自动摘要写入记忆，限制字数（待发布）
+
+**触发**：用户觉得记忆仍不行，包括写入和检索；要求（1）再查 WorkBuddy 的检索，
+（2）把当前记忆写入改成“上下文压缩时进行一遍摘要，限制字数”。D58 确认每日工作日志与
+跨会话对话检索不做，这里不重开。
+
+**WorkBuddy 5.12.5 检索对照（本机 app.asar / app.asar.unpacked）**：
+
+- `MemoryRecall` 走云端 `/api/memory/global/answer`：参数是**自然语言问题**（不是关键词），
+  服务端排序后返回 answer + sources；提示词要求“只用当前回答/下一步确实缺少的私有历史才召回，
+  已在上下文或自洽的请求不搜；`<memory_index>` 只是提示不是证据；召回是背景，当前用户输入与
+  已验证事实优先”。`conversation_search` 是服务端 `/api/conversation/search`（POST
+  `query` + 可选 `start_date`/`end_date`/`limit`，返回 conversation_id/summary/score/updated_at），
+  query 必须自包含、零当前会话访问。
+- 本地文件记忆不走向量/检索工具：模型只在需要历史时用文件工具读 `MEMORY.md` / 每日日志；
+  云记忆通过 `memory_index` + `user_profile`（`/api/memory/global/index`）注入提示。
+- 结论：WorkBuddy 的“检索强”主要来自**服务端语义召回 + 明确的召回时机/自然语言查询提示**，
+  不是本地关键词匹配。跨会话对话检索我们不做（用户已否定），但检索提示应照它的原则改：
+  缺上下文才搜、用自包含自然语言问题、拒绝自洽问题的无效搜索、记忆是背景/当前事实优先。
+
+**本轮实现（`lib/host/compaction-summary.js` + runtime/memory-store 接线）**：
+
+1. **触发点**：监听 `session/event` 的 `compaction/summary` 暂存摘要、`compaction/end` 无 `error`
+   才真正处理；失败/只有 summary 没有 end 都不写。忽略 `compaction/prune`（无摘要的裁剪）。
+   不再用旧的 Cordis 级 `compaction/end` 钩子（当前 Event 目录已没有它，它只是会话事件）。
+2. **再摘要一遍**：把 `compaction/summary` 的 `data.summary` 纯文本交给宿主 `llm.stream()`
+   （provider/model 用 summary 事件记录的那次路由；不 import `@deepseek-ai/*`），提示词只保留
+   长期目标/约束偏好/关键决策/已完成/下一步/关键路径，并强制 `compactionSummary.maxChars`；
+   输入过长先截到 12000 字符。宿主缺 `llm`、路由缺失、调用报错/超时/终止原因非 stop 时
+   **静默降级**为直接截断的 DSH 压缩摘要，不阻塞主任务；错误写进 runtime.diagnostics。
+3. **硬字数上限**：`config.compactionSummary = { enabled: true, maxChars: 500 }`（对象/布尔都可；
+   默认开启 500 字）。按 Unicode 代码点截断（不拆 emoji），超长末尾补 `…`，代码点数保证 ≤ maxChars。
+4. **写入策略**：只写工作区层；`TypedMemoryStore.addCompactionSummary()` 写入
+   `author: 'compaction'`, `kind: 'compaction-summary'`, `sessionId`。**每个工作区只保留最新一条
+   active 摘要**，旧摘要由 `supersedes` 留档（再次压缩时替换；同文本只刷新时间）。这样长摘要
+   不会每次压缩都堆积、挤占注入预算；共享层仍须用户确认，自动摘要不碰共享层。
+5. **注入/展示/检索**：工作区注入把压缩摘要排在普通条目之前并加 `[压缩摘要]` 标签
+   （普通条目按问题排序不变）；检索结果与面板作者显示“压缩摘要”；模型仍可用 edit/forget 整理它；
+   editEntry 保留 kind/sessionId，避免改写后又被当成普通条目。
+6. **检索提示改进**：`MEMORY_GUIDANCE` 与 `lifecycle_memory_search` 的工具描述/参数说明改为
+   WorkBuddy 同款原则——缺历史上下文时提**自包含自然语言问题**、自洽时不搜、搜不到继续并由必要
+   时问用户、记忆是背景/当前事实优先。`droppedNote` 也改为“提自然语言问题检索”。
+
+**测试**：新增 `test/compaction-summary.test.js` CS1–CS11（配置归一、文本抽取、emoji 截断、
+LLM 摘要/失败分支、runtime 写入与面板、每工作区 supersede、注入优先级与作者标注、
+summary+end 成功/失败/缺 end 分支、LLM 失败降级、enabled=false 不监听）；`host-plugin` H2 断言
+全局 `session/event` 监听存在；扩展 G31/G32 文案断言。全量 164 项 164 pass / 0 fail。
+
+**未验证/限制**：只在测试里模拟 `session/event` 驱动，尚未在真实会话里触发一次自动/手动压缩
+（需要长会话或 `/compact` 实测）；`llm.stream` 的摘要调用会在真实压缩后多花一次模型请求（失败
+降级不会）；版本号仍 0.30.0（待发版时升，README 标注待发布）。
+
 ## T11. 非 macOS 尚未做过真机显存断言
 
 采样器补齐后，Windows/Linux 的解析逻辑有单元测试覆盖，但**没有在真机上验证过“删除会话 -> 显存真的掉下来”**。V2/V2b 在非 macOS 上 skip，这是目前唯一跑过真实下降断言的平台。

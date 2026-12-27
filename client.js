@@ -97,6 +97,7 @@ window.__ModuleLoader__.load({
       'memory.author.user': '你写的',
       'memory.author.model': '模型提议',
       'memory.author.promoted': '自动升级',
+      'memory.author.compaction': '压缩摘要',
       'memory.conflict': '与另一条冲突',
       'memory.updated': '更新于 {time}',
       'memory.budget': '注入预算：共享 {shared} / 工作区 {workspace}（0 表示不限）',
@@ -190,6 +191,7 @@ window.__ModuleLoader__.load({
       'memory.author.user': 'You',
       'memory.author.model': 'Model proposal',
       'memory.author.promoted': 'Promoted',
+      'memory.author.compaction': 'Compaction summary',
       'memory.conflict': 'Conflicts with another entry',
       'memory.updated': 'Updated {time}',
       'memory.budget': 'Prompt budget: shared {shared} / workspace {workspace} (0 means unlimited)',
@@ -1086,6 +1088,7 @@ window.__ModuleLoader__.load({
       const authorLabel = (author) => {
         if (author === 'user') return t('memory.author.user');
         if (author === 'promoted') return t('memory.author.promoted');
+        if (author === 'compaction') return t('memory.author.compaction');
         return t('memory.author.model');
       };
 

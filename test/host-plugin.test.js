@@ -100,7 +100,7 @@ test('H1 apply 只注册五个记忆工具，且定义可注册；清理工具�
   }
 });
 
-test('H2 apply 不再订阅 compaction / 不再起会话监听', () => {
+test('H2 apply 只订阅 agent/created 与压缩摘要用的 session/event，不再起清理监听', () => {
   const { ctx } = makeCtx();
   const events = [];
   ctx.on = (event) => {
@@ -112,7 +112,7 @@ test('H2 apply 不再订阅 compaction / 不再起会话监听', () => {
     return undefined;
   };
   apply(ctx, { rootDir: tmpRoot() });
-  assert.deepEqual(events, ['agent/created'], '只剩给 agent 装记忆 section 的事件');
+  assert.deepEqual(events, ['session/event', 'agent/created'], 'session/event 只用于压缩摘要，仍需 agent/created 装记忆 section');
 });
 
 test('H7 记忆注入：注册 variable 与 section，且读到已写入的共享记忆', () => {

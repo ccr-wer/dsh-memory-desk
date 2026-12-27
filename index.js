@@ -11,9 +11,10 @@
  *   3. 侧栏「会话」面板 —— 列出会话、把选中的会话移到回收站（不 rm）
  *   4. 侧栏「个性化」面板 —— 称呼 / 名字 / 风格 / 指令 / 人设，只有用户能写
  *   5. 侧栏「记忆」面板 —— 共享 + 各工作区条目、模型提议待确认
+ *   6. 上下文压缩摘要 —— 压缩成功后自动提炼成一条受字数限制的工作区记忆（D59）
  *
  * 0.29.0 起不再管理本地模型 KV 缓存（D55）：引擎探测、清理闸门、租约、
- * 压缩钩子、会话监听和对应 UI 全部移除；那部分由更完整的本地模型插件负责。
+ * 清理用压缩钩子、会话监听和对应 UI 全部移除；0.30.x 的压缩钩子只用于摘要记忆（D59）。
  *
  * 不 import 任何 `@deepseek-ai/*` 包：profile 里解析不到宿主包，
  * 一切通过注入的 ctx 与 config 访问。
@@ -29,6 +30,7 @@ import {
   createForgetMemoryTool,
 } from './lib/host/tools.js';
 import { registerWebApi } from './lib/host/web-api.js';
+import { installCompactionSummary } from './lib/host/compaction-summary.js';
 
 /** 只要 tools 服务；systemPrompt / webServer 是可选的，用 ctx.inject 单独接。 */
 export const inject = ['tools'];
@@ -126,7 +128,7 @@ export function apply(ctx, config = {}) {
   };
 
   const boot = () => {
-    const disposers = [registerTools()];
+    const disposers = [registerTools(), installCompactionSummary(ctx, runtime)];
     return () => {
       for (const dispose of disposers.reverse()) {
         try {

@@ -54,6 +54,7 @@ Plugins → Add plugin → 选本目录
 | `lifecycle_memory_forget` | 模型调用 | 按 `[短id]` 忘掉一条：只打标记、留审计痕迹，不再注入和检索；共享层转待确认 |
 | 记忆检索 | 自动 | 注入时按当前问题排序；预算挤掉的条数在面板里可见，并被提示去搜 |
 | 记忆注入 | 自动 | 共享层进全局 prompt，工作区层按会话 cwd 注入；条目带 `[短id]` 让模型能直接改写 / 忘掉；始终附带使用说明 |
+| 压缩摘要 | 自动 | 上下文压缩成功后自动再提炼一遍，写成一条不超过 `maxChars` 的工作区记忆；每个工作区只留最新一条，旧的 supersedes 留档 |
 
 ## 界面
 
@@ -159,6 +160,9 @@ Plugins → Add plugin → 选本目录
       baseUrl: http://127.0.0.1:11434
       # apiKey: sk-...                 # openai 时用
       # timeoutMs: 5000
+    compactionSummary:                # 上下文压缩后自动生成记忆摘要（D59）
+      enabled: true                   # false = 关闭
+      maxChars: 500                   # 硬上限（Unicode 字符数），超出截断并补 …
 ```
 
 0.29.0 起不再读取 `ownership` / `engine` / `releaseOnDelete` / `releaseOnCompact` /
@@ -181,6 +185,22 @@ Plugins → Add plugin → 选本目录
   修正或合并落到记忆，不等用户提醒）与「完成实质工作后」的写入触发；预算挤掉条目时，
   提示模型先检索，并顺手用 `lifecycle_memory_edit` 合并 / 改写、`lifecycle_memory_forget`
   忘掉过时条目，把更常用的留在预算内。
+
+### 上下文压缩摘要（D59，待发布）
+
+- **触发**：监听会话事件 `compaction/summary` + `compaction/end`；只有 `compaction/end`
+  不带 `error` 的成功压缩才会处理，失败或只跑了一半的压缩不会写入。
+- **再摘要一遍**：把 DSH 压缩摘要交给宿主 `llm.stream()` 提炼成长期记忆（目标 / 约束与偏好 /
+  关键决策 / 已完成 / 下一步 / 关键路径），提示词强制不超过 `compactionSummary.maxChars`。
+  宿主没装 `llm`、调用报错或超时就**静默降级**为“直接截断 DSH 压缩摘要”，不阻塞主任务。
+- **硬字数上限**：存储前按 Unicode 代码点硬截断（不拆 emoji），默认 **500 字**，
+  可在 `config.compactionSummary.maxChars` 调整。
+- **只保留最新一条**：摘要写在工作区记忆，`author: 'compaction'`、`kind: 'compaction-summary'`；
+  同一工作区再次压缩时新摘要 `supersedes` 旧摘要（旧条目不删、留档），不会越积越多。
+- **注入与检索**：注入时压缩摘要排在工作区其他条目之前，并带 `[压缩摘要]` 标签；
+  面板显示「压缩摘要」作者；检索结果同样可用 `lifecycle_memory_edit` / `forget` 整理。
+- **检索提示（对照 WorkBuddy）**：`lifecycle_memory_search` 说明与 `MEMORY_GUIDANCE` 改成
+  “缺上下文时用自包含的自然语言问题召回，不相关/自洽时不要搜；记忆是背景，当前事实优先”。
 
 ## HTTP 接口
 
@@ -233,17 +253,18 @@ Plugins → Add plugin → 选本目录
 用字符二元组覆盖度给条目打分——被这条消息问到的地方多的排前面，完全无关的按时间兜底；
 配了 `embedding` 源时额外用向量相似度补“换说法”的命中（失败静默退回字面）。
 条目多到预算放不下时，面板会显示丢弃了几条，
-注入文本里也会写明「另有 N 条超出预算未注入，可用 `lifecycle_memory_search` 按关键词检索」。
+注入文本里也会写明「另有 N 条超出预算未注入，可用 `lifecycle_memory_search` 提自然语言问题检索」。
 模型侧的固定使用说明（`MEMORY_GUIDANCE`，D54）每轮都会注入，零条记忆时也在。
 
 ## 目录结构
 
 | 路径 | 职责 |
 |---|---|
-| `index.js` | 插件入口：注册五个记忆工具、记忆注入、会话/个性化/记忆面板的 HTTP 面 |
+| `index.js` | 插件入口：注册五个记忆工具、记忆注入、压缩摘要钩子、会话/个性化/记忆面板的 HTTP 面 |
 | `client.js` | Client 半边：三个侧栏面板（React + 主题变量，无宿主 Client 包） |
 | `cordis.patch.yml` | 组合包 patch：插入一行插件条目 |
 | `lib/host/runtime.js` | 运行时：记忆文本与面板数据，个性化 / 提议存储 |
+| `lib/host/compaction-summary.js` | 上下文压缩钩子：压缩摘要再提炼 / 字数截断 / 写入记忆（D59） |
 | `lib/host/tools.js` | 五个记忆工具定义与文本渲染 |
 | `lib/host/web-api.js` | UI 的 HTTP 面：认证 → 路由 |
 | `lib/host/session-store.js` | 会话清单与「移到回收站」：uuid 收敛、空闲窗口、占用检测、标题读取 |
@@ -261,16 +282,17 @@ Plugins → Add plugin → 选本目录
 ## 测试
 
 ```bash
-node --test --test-isolation=none   # 153 项，153 pass / 0 skip
+node --test --test-isolation=none   # 164 项，164 pass / 0 skip
 ```
 
 覆盖：M/N 记忆归属与消重，G 写入/检索/使用说明，Q 注入排序与丢弃可见，H 宿主接入，
 W 会话 HTTP 接口与回收站，Z 会话存储，R/F 用户设定，Y/J 记忆面板与提议队列，
-VEC/EDIT 向量检索与动态编辑，U web 传输层（认证 / 路由 / 错误），C Client 半边。
+VEC/EDIT 向量检索与动态编辑，CS 压缩摘要，U web 传输层（认证 / 路由 / 错误），C Client 半边。
 
 > 界面验收分两半：`node --test` 只证明接线与文案；卡片是否真的长在页面上，
 > 必须在装好的界面里看。
 
-更多取舍见 [`docs/DECISIONS.md`](docs/DECISIONS.md)（0.29.0 看 **D55 / D56**，0.30.0 看 **D57**）。
+更多取舍见 [`docs/DECISIONS.md`](docs/DECISIONS.md)（0.29.0 看 **D55 / D56**，0.30.0 看 **D57**，
+提示词闭环看 **D58**，压缩摘要看 **D59**）。
 
 MIT © ccr-wer

@@ -324,6 +324,8 @@ test('G31 注入里始终有使用说明：零条记忆也告诉模型何时写�
   assert.match(empty, /最终答复/);
   assert.match(empty, /lifecycle_memory_edit/);
   assert.match(empty, /lifecycle_memory_forget/);
+  assert.match(empty, /自然语言/);
+  assert.match(empty, /压缩摘要/);
   assert.equal(/共享记忆（/.test(empty), false, '没有条目时不渲染空的共享块');
   assert.equal(runtime.workspaceMemoryText('C:\\proj\\empty'), '', '工作区 section 没条目仍返回空串');
 
@@ -344,5 +346,6 @@ test('G32 超出注入预算时明说还有几条未注入，并指向检索工�
   assert.ok(Number(m[1]) > 0);
   assert.match(text, /lifecycle_memory_edit/);
   assert.match(text, /lifecycle_memory_forget/);
+  assert.match(text, /自然语言/);
   assert.equal(runtime.workspaceMemoryText('C:\\empty'), '', '没有记忆时不留空提示');
 });
