@@ -1277,7 +1277,7 @@ replaceWithConsolidated、超阈值 LLM 合并/不动共享与未超限工作区
 自动大扫除尚未在真实宿主里触发一次超阈值 LLM 调用（单测用 mock）；首次真实运行建议观察
 diagnostics / 面板历史版本数变化。
 
-## D62. 适配 DSH 0.4.0-rc.1（待发布）
+## D62. 适配 DSH 0.4.0-rc.1（0.32.1）
 
 **触发**：用户报告插件没适配当前的 DSH 最新版本。`cordis_inspect Runtime.getVersion` 确认
 运行版本 **0.4.0-rc.1**；`plugin_manager list_bundles` 显示 `dsh-memory-desk@0.32.0` 被
@@ -1315,8 +1315,7 @@ bundle 被 skip（enabled=false）。
 真实调用 `lifecycle_memory_search` 成功返回（含 `语义命中`）；Client Slots 目录仍有
 `sidebar.footer.action`（三个面板注册点还在）。未做客户端视觉截图验收。
 
-**待发版**：npm 上的 0.32.0 仍是旧 `engines.dsh`，下次发布升 **0.32.0 之后的补丁版 0.32.1**；
-当前本机 profile 依赖版本仍是 0.32.0（内容已同步兼容代码）。
+**发布**：0.32.0 是旧 `engines.dsh`，本兼容修复随 **0.32.1** 发布；本机 profile 依赖已对齐 0.32.1。
 
 ## T11. 非 macOS 尚未做过真机显存断言
 
