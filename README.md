@@ -191,7 +191,7 @@ Plugins → Add plugin → 选本目录
   提示模型先检索，并顺手用 `lifecycle_memory_edit` 合并 / 改写、`lifecycle_memory_forget`
   忘掉过时条目，把更常用的留在预算内。
 
-### 上下文压缩摘要（D59，待发布）
+### 上下文压缩摘要（D59，0.31.0）
 
 - **触发**：监听会话事件 `compaction/summary` + `compaction/end`；只有 `compaction/end`
   不带 `error` 的成功压缩才会处理，失败或只跑了一半的压缩不会写入。
