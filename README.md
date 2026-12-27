@@ -27,7 +27,7 @@ DSH 的**会话管理 + 长期记忆 + 个性化**插件：
 
 ## 安装
 
-要求 Node >= 18.17。
+要求 Node >= 18.17，DSH `^0.4.0-rc.1`（工作区目录读取已适配 0.4 的 `environments.mainDirectory`）。
 
 本包是可安装的 DSH 组合包：`package.json` 声明 `dsh.bundle.patch`，
 `cordis.patch.yml` 插入一行插件条目，入口 `index.js` 导出 `apply(ctx, config)`。
@@ -311,10 +311,10 @@ Plugins → Add plugin → 选本目录
 ## 测试
 
 ```bash
-node --test --test-isolation=none   # 174 项，174 pass / 0 skip
+node --test --test-isolation=none   # 175 项，175 pass / 0 skip
 ```
 
-覆盖：M/N 记忆归属与消重，G 写入/检索/使用说明，Q 注入排序与丢弃可见，H 宿主接入，
+覆盖：M/N 记忆归属与消重，G 写入/检索/使用说明，Q 注入排序与丢弃可见，H 宿主接入（含 DSH 0.4 工作区环境），
 W 会话 HTTP 接口与回收站，Z 会话存储，R/F 用户设定，Y/J 记忆面板与提议队列，
 VEC/EDIT 向量检索（含阈值可配）与动态编辑，CS 压缩摘要，MT 自动大扫除/历史清理，
 U web 传输层（认证 / 路由 / 错误），C Client 半边。

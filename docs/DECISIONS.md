@@ -1277,6 +1277,47 @@ replaceWithConsolidated、超阈值 LLM 合并/不动共享与未超限工作区
 自动大扫除尚未在真实宿主里触发一次超阈值 LLM 调用（单测用 mock）；首次真实运行建议观察
 diagnostics / 面板历史版本数变化。
 
+## D62. 适配 DSH 0.4.0-rc.1（待发布）
+
+**触发**：用户报告插件没适配当前的 DSH 最新版本。`cordis_inspect Runtime.getVersion` 确认
+运行版本 **0.4.0-rc.1**；`plugin_manager list_bundles` 显示 `dsh-memory-desk@0.32.0` 被
+`incompatible-version` 拒绝：`engines.dsh` 是 `^0.3.0-rc.1`，运行时版本 `0.4.0-rc.1` 不在范围内，
+bundle 被 skip（enabled=false）。
+
+**升级指南核对**（安装版 `docs/upgrade-guide/README.md`，从 0.3.0-rc.4 到 0.4.0-rc.1 的相关条目）：
+
+- **实际影响**：`v0.4.0-alpha.1/workspace-environment`——workspace 存储域升到 v3，`Workspace.path`
+  和 `Workspace.status()` 被移除；默认目录改为
+  `workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)`。
+  我们插件原来在 `index.js` 的 `listWorkspaces()` 和 `workspaceHooks.listIndex()` 里读
+  `workspace.path`，在 0.4 会拿不到显示目录/孤儿检测路径。
+- **核对后不需要改**：`v0.4.0-alpha.1/cordis-event-options`（我们已传对象选项
+  `{ global: true }`，不是布尔简写）；`cordis-associate-colon`（属性访问写法不变）；
+  `v0.4.0-alpha.2/cordis-std-timer`（我们没 inject `timer`，只用标准 `setTimeout/setInterval`）；
+  `agent-loop-create`（我们只用 `ctx.agents.get`，不创建 agent）；`workspace-client-environments`
+  只影响消费 `workspace/follow` / `IWorkspaces` 的 UI 插件；`v0.3.0-rc.4` 的 agent/subagent/
+  compaction/session-persistence 条目不涉及本插件用到的挂载点。另从 0.4 源码核对
+  `compaction/summary` / `compaction/end` 的 payload 形状未变（`summary: ContentBlock[]`、
+  provider/model、error）；Host 事件目录里 `agent/created`、`session/event`、
+  `tools/*`、`systemPrompt` 仍在。
+
+**修改**：
+
+1. `package.json`：`engines.dsh` 从 `^0.3.0-rc.1` 改为 **`^0.4.0-rc.1`**（Node 仍 `>=18.17`）。
+2. `index.js`：新增 `workspaceDirectoryOf(registry, workspace)`：优先用旧的 `workspace.path`
+   （兼容 0.3 / 测试形状），否则用 `registry.environments.mainDirectory(workspace.defaultEnvironmentId)`
+   （0.4 形状）；`listWorkspaces()` 与 `workspaceHooks.listIndex()` 都走它。
+3. 新增 `test/host-plugin.test.js` H0b：用 0.4 的 `defaultEnvironmentId` + `environments.mainDirectory`
+   和旧 `path` 两种 workspace 形状验证 `/memory` 的工作区组与目录解析；全量 **175 项 175 pass**。
+
+**验证**：把修好的 `0.32.0` 文件同步到 desktop profile 后 `plugin_manager set_bundle enabled=true`
+返回 `application: applied`、无 warnings；Host `Tool.listTools` 列出五个 `lifecycle_memory_*`；
+真实调用 `lifecycle_memory_search` 成功返回（含 `语义命中`）；Client Slots 目录仍有
+`sidebar.footer.action`（三个面板注册点还在）。未做客户端视觉截图验收。
+
+**待发版**：npm 上的 0.32.0 仍是旧 `engines.dsh`，下次发布升 **0.32.0 之后的补丁版 0.32.1**；
+当前本机 profile 依赖版本仍是 0.32.0（内容已同步兼容代码）。
+
 ## T11. 非 macOS 尚未做过真机显存断言
 
 采样器补齐后，Windows/Linux 的解析逻辑有单元测试覆盖，但**没有在真机上验证过“删除会话 -> 显存真的掉下来”**。V2/V2b 在非 macOS 上 skip，这是目前唯一跑过真实下降断言的平台。

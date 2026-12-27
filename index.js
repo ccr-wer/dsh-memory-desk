@@ -37,6 +37,26 @@ import { installMemoryMaintenance } from './lib/host/maintenance.js';
 /** 只要 tools 服务；systemPrompt / webServer 是可选的，用 ctx.inject 单独接。 */
 export const inject = ['tools'];
 
+/**
+ * 工作区的默认目录。
+ * DSH 0.4 起 `Workspace.path` 被移除，改为 `defaultEnvironmentId` 指向环境，
+ * 目录通过 `workspaceRegistry.environments.mainDirectory(id)` 读取；
+ * 更早的 0.3 版本仍只有 `workspace.path`，这里两种形状都兼容。
+ */
+function workspaceDirectoryOf(registry, workspace) {
+  if (typeof workspace?.path === 'string' && workspace.path.trim() !== '') return workspace.path;
+  const environmentId = workspace?.defaultEnvironmentId;
+  if (environmentId && registry?.environments && typeof registry.environments.mainDirectory === 'function') {
+    try {
+      const directory = registry.environments.mainDirectory(environmentId);
+      if (typeof directory === 'string' && directory.trim() !== '') return directory;
+    } catch {
+      /* 环境缺失时退到下面的兜底 */
+    }
+  }
+  return typeof workspace?.path === 'string' && workspace.path !== '' ? workspace.path : null;
+}
+
 function resolveRootDir(config) {
   return config.rootDir || process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
 }
@@ -281,7 +301,7 @@ export function apply(ctx, config = {}) {
             .list()
             .map((workspace) => ({
               id: workspace?.id,
-              path: workspace?.path ?? workspace?.id,
+              path: workspaceDirectoryOf(registry, workspace) ?? workspace?.id,
               title: workspace?.title ?? workspace?.name ?? '',
             }))
             .filter((workspace) => typeof workspace.path === 'string' && workspace.path !== '');
@@ -307,7 +327,7 @@ export function apply(ctx, config = {}) {
             if (!registry || typeof registry.list !== 'function') return null;
             try {
               return registry.list().map((workspace) => ({
-                path: workspace?.path ?? null,
+                path: workspaceDirectoryOf(registry, workspace),
                 sessionIds: Array.isArray(workspace?.sessionIds) ? [...workspace.sessionIds] : [],
               }));
             } catch (err) {

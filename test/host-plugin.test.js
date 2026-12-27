@@ -79,6 +79,50 @@ test('H0 workspaceRegistry 要单独注入：只在 web 回调里 ctx.get 会拿
   );
 });
 
+test('H0b 兼容 DSH 0.4 的 workspace 环境：目录从 environments.mainDirectory(defaultEnvironmentId) 取', async () => {
+  const registry = {
+    list: () => [
+      { id: 'w-env', defaultEnvironmentId: 'env-1', title: 'Env Demo', sessionIds: ['session-1'] },
+      { id: 'w-legacy', path: 'D:\\projects\\legacy', title: 'Legacy', sessionIds: [] },
+    ],
+    environments: { mainDirectory: (id) => (id === 'env-1' ? 'D:\\projects\\env-demo' : null) },
+  };
+  let route = null;
+  const ctx = {
+    tools: { register: () => () => {} },
+    effect(fn) {
+      const dispose = fn();
+      return () => dispose?.();
+    },
+    get(name) {
+      if (name === 'systemPrompt') return { variable: () => () => {}, section: () => () => {} };
+      return undefined;
+    },
+    inject(names, cb) {
+      if (names.includes('systemPrompt')) cb({ variable: () => () => {}, section: () => () => {} });
+      if (names.includes('workspaceRegistry')) cb({ workspaceRegistry: registry });
+      if (names.includes('webServer')) {
+        cb({ webServer: { register(r) { route = r; return () => {}; } }, connection: {} });
+      }
+    },
+  };
+  apply(ctx, { rootDir: tmpRoot() });
+  const req = { method: 'GET', url: '/memory-desk/api/memory', async *[Symbol.asyncIterator]() {} };
+  const res = {
+    statusCode: 0,
+    payload: '',
+    writeHead(status) { this.statusCode = status; },
+    end(chunk) { this.payload = String(chunk ?? ''); },
+    json() { return JSON.parse(this.payload); },
+  };
+  await route.handler(req, res, { principal: { kind: 'owner' } });
+  assert.equal(res.statusCode, 200);
+  const body = res.json().result;
+  const paths = body.workspaces.map((workspace) => workspace.id).sort();
+  assert.deepEqual(paths, ['D:\\projects\\env-demo', 'D:\\projects\\legacy'].sort());
+  assert.equal(body.workspaces.find((w) => w.id === 'D:\\projects\\env-demo').title, 'Env Demo');
+});
+
 test('H1 apply 只注册五个记忆工具，且定义可注册；清理工具已移除', () => {
   const { ctx, tools } = makeCtx();
   apply(ctx, { rootDir: tmpRoot() });
