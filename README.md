@@ -218,7 +218,7 @@ Plugins → Add plugin → 选本目录
 - **检索提示（对照 WorkBuddy）**：`lifecycle_memory_search` 说明与 `MEMORY_GUIDANCE` 改成
   “缺上下文时用自包含的自然语言问题召回，不相关/自洽时不要搜；记忆是背景，当前事实优先”。
 
-### 自动大扫除合并 + 一键清理历史版本（D61，待发布）
+### 自动大扫除合并 + 一键清理历史版本（D61，0.32.0）
 
 - **自动大扫除**：插件启动、每轮 `turn/end`、压缩成功后的 `compaction/end` 都会防抖检查一次，
   另按 `maintenance.checkIntervalMs` 定时检查；某个**工作区**活跃条目超过 `maxEntries`
