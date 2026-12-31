@@ -1317,6 +1317,49 @@ bundle 被 skip（enabled=false）。
 
 **发布**：0.32.0 是旧 `engines.dsh`，本兼容修复随 **0.32.1** 发布；本机 profile 依赖已对齐 0.32.1。
 
+## D63. 上下文压缩成功后按更低门槛整理当前工作区（待发布）
+
+**触发**：用户反馈「会话压缩时清理过时记忆」没生效。核查 `D:\zhu ti` 工作区：
+27 条活跃记忆（26 条普通 + 1 条 compaction-summary）、25,528 字节；默认阈值 40 条 / 30,000 字节，
+所以 `compaction/end` 虽然触发检查，但候选过滤 `count > maxEntries || bytes > maxBytes` 不命中，
+直接跳过；原压缩摘要逻辑只把旧摘要标 superseded，不清理其它过时条目。
+
+**改动**：
+
+1. `lib/host/maintenance.js`：`DEFAULT_MAINTENANCE.maxEntries` 40 → **25**，新增
+   `compactionMinEntries: 8`，可由 `config.maintenance.compactionMinEntries` 配置。
+2. `runMaintenanceNow({ ..., compactionWorkspaceId })`：传了压缩工作区时只匹配该工作区，
+   门槛为 `count > compactionMinEntries`；可传单个路径或路径数组。不传时仍按 `maxEntries/maxBytes`。
+3. `installMemoryMaintenance`：成功 `compaction/end`（无 `data.error`）取
+   `session.header.cwd` 作为工作区（与 DSH 0.4 `session/event` 监听签名及
+   `compaction/end` payload `{ compactionId, turn, error? }` 核对一致），按 `debounceMs` 合并
+   多个工作区后在防抖结束时逐个整理；压缩触发的整理如遇到正在运行的整理任务会排队执行，
+   不会被丢弃；失败压缩不触发。
+4. 整理输出预算修正：真实宿主首次运行 `zhu ti` 时被 `deepseek-v4.1-flash` 以
+   `max-tokens` 截断（原上限 `25×300×1.5 → 8192`，目标输出可达 7500 字）。现在提示词按
+   「目标条数 = min(maxEntries, max(3, ceil(条目数/3)))」与总字数 3600 封顶计算每条字数，
+   `maxTokens` 按预算分配；真遇到 `max-tokens` 时自动收紧目标（条数减半、字数×0.6）重试一次。
+5. 二次真实运行仍 `max-tokens` 且 `stream len=0`：原因是推理模型默认 effort 把 8192 token
+   全花在 `reasoning-delta` 上，没产出正文。现在调用前尝试
+   `llm.resolveModelInfo(provider, model).reasoning.efforts[0].id`，把模型支持的最低推理档
+   作为 `reasoningEffort` 传入（没有模型元数据时省略，按宿主默认）。
+6. 测试 `test/memory-maintenance.test.js` 新增 MT9（低门槛只整理目标工作区）、
+   MT10（compaction/end 用 cwd 触发、失败压缩不处理）、MT11（同一防抖窗口多个工作区不丢）、
+   MT12（输出预算 + max-tokens 收紧重试 + 最低推理档）；全量 **179 项 179 pass**。
+
+**说明**：压缩触发的整理仍复用同一个 LLM 合并流程（旧条目留档、模型失败时不改记忆），
+不会在压缩事件里直接物理删除；要清历史版本仍走「清理历史版本」或手动清理。
+
+**真实宿主验证**（2026-12-31 09:58 Asia/Shanghai，DSH 0.4.0-rc.2）：重载插件后启动整理
+选中 `D:\zhu ti`（29 条活跃），模型 `workbuddy-global / deepseek-v4.1-flash` 以
+`reasoningEffort=low` 成功返回 2875 字 JSON；`zhu ti` 活跃 **29 → 10 条**
+（`author=maintenance`、`kind=consolidated-memory`），29 条旧条目全部 `supersededBy` 留档，
+历史版本 15 → 44；10 条内容覆盖角色基准、锁屏引擎限制、奶油晴空产物、薄荷绿新主题、生图规则等。
+随后恢复干净安装副本并重载，`zhu ti` 保持 10 条、低于阈值不再调用 LLM。
+
+**发布状态**：本机 profile 已同步 D63 代码（版本号暂仍 0.32.1）；npm / GitHub / AtomGit
+尚未发布这批改动，发布时升 **0.32.2**。
+
 ## T11. 非 macOS 尚未做过真机显存断言
 
 采样器补齐后，Windows/Linux 的解析逻辑有单元测试覆盖，但**没有在真机上验证过“删除会话 -> 显存真的掉下来”**。V2/V2b 在非 macOS 上 skip，这是目前唯一跑过真实下降断言的平台。

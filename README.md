@@ -55,7 +55,7 @@ Plugins → Add plugin → 选本目录
 | 记忆检索 | 自动 | 注入时按当前问题排序；预算挤掉的条数在面板里可见，并被提示去搜 |
 | 记忆注入 | 自动 | 共享层进全局 prompt，工作区层按会话 cwd 注入；条目带 `[短id]` 让模型能直接改写 / 忘掉；始终附带使用说明 |
 | 压缩摘要 | 自动 | 上下文压缩成功后自动再提炼一遍，写成一条不超过 `maxChars` 的工作区记忆；每个工作区只留最新一条，旧的 supersedes 留档 |
-| 自动大扫除合并 | 自动 | 工作区活跃记忆超过条数/字节阈值时，用当前模型合并去重成更少的条目；旧的 supersedes 留档；共享层不自动改 |
+| 自动大扫除合并 | 自动 | 工作区活跃记忆超过条数/字节阈值，或上下文压缩成功后该工作区超过 `compactionMinEntries` 时，用当前模型合并去重成更少的条目；旧的 supersedes 留档；共享层不自动改 |
 | 历史版本清理 | 侧栏「记忆」/接口 | 一键物理删除 superseded/forgotten 旧条目，释放磁盘；活跃条目不动 |
 
 ## 界面
@@ -166,10 +166,11 @@ Plugins → Add plugin → 选本目录
     compactionSummary:                # 上下文压缩后自动生成记忆摘要（D59）
       enabled: true                   # false = 关闭
       maxChars: 500                   # 硬上限（Unicode 字符数），超出截断并补 …
-    maintenance:                      # 自动大扫除合并（D61）；不配 = 开启，阈值默认 40 条 / 30KB
+    maintenance:                      # 自动大扫除合并（D61/D63）；不配 = 开启，默认 25 条 / 30KB，压缩后阈值 8 条
       enabled: true                   # false = 关闭自动整理
-      maxEntries: 40                  # 单个工作区活跃条数超过就合并
+      maxEntries: 25                  # 单个工作区活跃条数超过就合并
       maxBytes: 30000                 # 单个工作区活跃条目字节超过就合并
+      compactionMinEntries: 8         # 上下文压缩成功后，该工作区超过这么多条就强制整理一次
       entryMaxChars: 300              # 整理后每条最多字数
       checkIntervalMs: 21600000       # 定时检查（默认 6h）；0 = 不定时
       debounceMs: 5000                # turn/compaction 结束后的防抖窗口
@@ -223,6 +224,8 @@ Plugins → Add plugin → 选本目录
 - **自动大扫除**：插件启动、每轮 `turn/end`、压缩成功后的 `compaction/end` 都会防抖检查一次，
   另按 `maintenance.checkIntervalMs` 定时检查；某个**工作区**活跃条目超过 `maxEntries`
   或 `maxBytes` 时，把整组条目交给宿主 `llm.stream()` 合并去重成更少的条目。
+  上下文压缩成功后（`compaction/end` 且无 error），改为只对**被压缩的会话所在工作区**
+  按更低门槛 `compactionMinEntries`（默认 8 条）做一次整理，不受 `maxEntries` 限制（D63）。
   合并只写工作区层（共享层仍须用户确认），旧条目全部 `supersededBy` 留档；
   模型不可用/报错/输出不合法时跳过并记 diagnostics，不改记忆。
 - **一键清理历史版本**：记忆面板顶部显示「历史版本 N 条 · 数据文件 X KB」与「清理历史版本」按钮
@@ -311,7 +314,7 @@ Plugins → Add plugin → 选本目录
 ## 测试
 
 ```bash
-node --test --test-isolation=none   # 175 项，175 pass / 0 skip
+node --test --test-isolation=none   # 179 项，179 pass / 0 skip
 ```
 
 覆盖：M/N 记忆归属与消重，G 写入/检索/使用说明，Q 注入排序与丢弃可见，H 宿主接入（含 DSH 0.4 工作区环境），
@@ -323,6 +326,7 @@ U web 传输层（认证 / 路由 / 错误），C Client 半边。
 > 必须在装好的界面里看。
 
 更多取舍见 [`docs/DECISIONS.md`](docs/DECISIONS.md)（0.29.0 看 **D55 / D56**，0.30.0 看 **D57**，
-提示词闭环看 **D58**，压缩摘要看 **D59**，本地 embedding 看 **D60**，大扫除/历史清理看 **D61**）。
+提示词闭环看 **D58**，压缩摘要看 **D59**，本地 embedding 看 **D60**，大扫除/历史清理看 **D61**，
+压缩触发整理看 **D63**）。
 
 MIT © ccr-wer

@@ -229,3 +229,147 @@ test('MT8 installMemoryMaintenance 监听 session/event，turn/end 后防抖触�
   dispose();
   assert.equal(ctx.listeners.length, 0);
 });
+
+test('MT9 压缩事件按更低门槛清理压缩所在工作区，不受 maxEntries 限制', async () => {
+  const runtime = makeRuntime({
+    maintenance: {
+      maxEntries: 100,
+      maxBytes: 999999,
+      compactionMinEntries: 2,
+      debounceMs: 0,
+      checkIntervalMs: 0,
+      checkOnStart: false,
+    },
+  });
+  for (const text of ['一', '二', '三']) runtime.memory.addUserEntry({ scope: 'workspace', workspaceId: 'ws-a', text });
+  for (const text of ['甲', '乙', '丙']) runtime.memory.addUserEntry({ scope: 'workspace', workspaceId: 'ws-b', text });
+  const llm = makeLlm('["压缩后合并一","压缩后合并二"]');
+  const ctx = makeCtx({ llm });
+  // 普通检查：两个工作区都低于 maxEntries，不处理
+  const normal = await runMaintenanceNow({ ctx, runtime });
+  assert.equal(normal.candidates, 0);
+  assert.equal(llm.calls.length, 0);
+  // 压缩事件：只处理被压缩的 ws-a，即使 3 条远低于 maxEntries
+  const result = await runMaintenanceNow({ ctx, runtime, compactionWorkspaceId: 'ws-a' });
+  assert.equal(result.ok, true);
+  assert.equal(result.candidates, 1);
+  assert.equal(result.merged[0].workspaceId, 'ws-a');
+  assert.equal(result.merged[0].ok, true);
+  assert.equal(llm.calls.length, 1);
+  assert.equal(runtime.memory.list({ scope: 'workspace', workspaceId: 'ws-a' }).length, 2);
+  assert.equal(runtime.memory.list({ scope: 'workspace', workspaceId: 'ws-b' }).length, 3);
+});
+
+test('MT10 compaction/end 用会话 cwd 触发压缩后清理，失败压缩不处理', async () => {
+  const runtime = makeRuntime({
+    maintenance: {
+      maxEntries: 100,
+      maxBytes: 999999,
+      compactionMinEntries: 2,
+      debounceMs: 0,
+      checkIntervalMs: 0,
+      checkOnStart: false,
+    },
+  });
+  for (const text of ['一', '二', '三']) runtime.memory.addUserEntry({ scope: 'workspace', workspaceId: 'ws-a', text });
+  for (const text of ['甲', '乙', '丙']) runtime.memory.addUserEntry({ scope: 'workspace', workspaceId: 'ws-b', text });
+  const llm = makeLlm('["压缩后合并一","压缩后合并二"]');
+  const ctx = makeCtx({ llm });
+  const dispose = installMemoryMaintenance(ctx, runtime);
+  const session = {
+    id: 's1',
+    header: { cwd: 'ws-a' },
+    requestHeader: () => ({ config: { provider: 'p', model: 'm' } }),
+  };
+  // 失败压缩：不处理
+  ctx.listeners[0].listener(session, { type: 'compaction/end', data: { compactionId: 'c1', error: 'summary failed' } });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await dispose.waitIdle();
+  assert.equal(llm.calls.length, 0);
+  assert.equal(runtime.memory.list({ scope: 'workspace', workspaceId: 'ws-a' }).length, 3);
+  // 成功压缩：只合并 ws-a
+  ctx.listeners[0].listener(session, { type: 'compaction/end', data: { compactionId: 'c2' } });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await dispose.waitIdle();
+  assert.equal(llm.calls.length, 1);
+  assert.equal(runtime.memory.list({ scope: 'workspace', workspaceId: 'ws-a' }).length, 2);
+  assert.equal(runtime.memory.list({ scope: 'workspace', workspaceId: 'ws-b' }).length, 3);
+  dispose();
+});
+
+test('MT11 同一防抖窗口内多个工作区压缩，逐个清理不丢工作区', async () => {
+  const runtime = makeRuntime({
+    maintenance: {
+      maxEntries: 100,
+      maxBytes: 999999,
+      compactionMinEntries: 2,
+      debounceMs: 10,
+      checkIntervalMs: 0,
+      checkOnStart: false,
+    },
+  });
+  for (const text of ['一', '二', '三']) runtime.memory.addUserEntry({ scope: 'workspace', workspaceId: 'ws-a', text });
+  for (const text of ['甲', '乙', '丙']) runtime.memory.addUserEntry({ scope: 'workspace', workspaceId: 'ws-b', text });
+  const llm = makeLlm('["压缩后合并一","压缩后合并二"]');
+  const ctx = makeCtx({ llm });
+  const dispose = installMemoryMaintenance(ctx, runtime);
+  const makeSession = (id, cwd) => ({
+    id,
+    header: { cwd },
+    requestHeader: () => ({ config: { provider: 'p', model: 'm' } }),
+  });
+  ctx.listeners[0].listener(makeSession('s1', 'ws-a'), { type: 'compaction/end', data: { compactionId: 'c1' } });
+  ctx.listeners[0].listener(makeSession('s2', 'ws-b'), { type: 'compaction/end', data: { compactionId: 'c2' } });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  await dispose.waitIdle();
+  assert.equal(llm.calls.length, 2);
+  assert.equal(runtime.memory.list({ scope: 'workspace', workspaceId: 'ws-a' }).length, 2);
+  assert.equal(runtime.memory.list({ scope: 'workspace', workspaceId: 'ws-b' }).length, 2);
+  dispose();
+});
+
+test('MT12 整理输出有总字数预算；max-tokens 时收紧目标重试一次', async () => {
+  const runtime = makeRuntime({
+    maintenance: {
+      maxEntries: 25,
+      maxBytes: 999999,
+      entryMaxChars: 300,
+      debounceMs: 0,
+      checkIntervalMs: 0,
+      checkOnStart: false,
+    },
+  });
+  for (let i = 0; i < 27; i++) {
+    runtime.memory.addUserEntry({ scope: 'workspace', workspaceId: 'ws-a', text: `条目${i}` });
+  }
+  const calls = [];
+  let first = true;
+  const llm = {
+    async resolveModelInfo() {
+      return { reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] } };
+    },
+    stream(options) {
+      calls.push(options);
+      const truncated = first;
+      first = false;
+      return (async function* () {
+        if (truncated) {
+          yield { type: 'text-delta', index: 0, text: '["被截断的输出' };
+          yield { type: 'finish', reason: { kind: 'max-tokens' } };
+          return;
+        }
+        yield { type: 'text-delta', index: 0, text: JSON.stringify(['合并一', '合并二']) };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+      })();
+    },
+  };
+  const result = await runMaintenanceNow({ ctx: makeCtx({ llm }), runtime });
+  assert.equal(result.merged[0].ok, true);
+  assert.equal(calls.length, 2, '只在 max-tokens 时重试一次');
+  assert.equal(calls[0].reasoningEffort, 'low', '整理任务用模型支持的最低推理档，避免预算被 reasoning 吃光');
+  // 27 条 → 目标 9 条 × 300 字 = 2700 字，不再顶满 8192 tokens
+  assert.ok(calls[0].maxTokens <= 8192);
+  assert.match(calls[0].system, /最多 9 条，每条不超过 300 个字符/);
+  assert.match(calls[1].system, /最多 5 条，每条不超过 180 个字符/);
+  assert.equal(runtime.memory.list({ scope: 'workspace', workspaceId: 'ws-a' }).length, 2);
+});
