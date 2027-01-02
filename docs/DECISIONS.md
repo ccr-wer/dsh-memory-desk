@@ -1359,7 +1359,7 @@ bundle 被 skip（enabled=false）。
 
 **发布**：D63 随 **0.32.2** 发布；本机 profile 依赖、lockfile 与安装副本已对齐 0.32.2。
 
-## D64. 修复压缩触发整理跟随会话模型导致高推理档吃光预算（待发布）
+## D64. 修复压缩触发整理跟随会话模型导致高推理档吃光预算（0.32.3）
 
 **现象**：0.32.2 上线后，`zhu ti` 会话在 2027-01-02 10:02（UTC 02:02:37）成功压缩
 （`compaction/summary` + 无 error 的 `compaction/end`，当时活跃记忆约 24 条 > `compactionMinEntries=8`），
@@ -1383,6 +1383,8 @@ bundle 被 skip（enabled=false）。
 
 **验证状态**：已把修复同步到本机 profile 并重载；等待下一次真实会话压缩触发后核对
 `typed.json` 是否出现新的 `maintenance` 整理条目（当前尚未在真实压缩事件上复验）。
+
+**发布**：D64 随 **0.32.3** 发布；本机 profile 依赖、lockfile 与安装副本已对齐 0.32.3。
 
 ## T11. 非 macOS 尚未做过真机显存断言
 
