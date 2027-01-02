@@ -44,7 +44,7 @@ Plugins → Add plugin → 选本目录
 
 | 能力 | 在哪 | 一句话 |
 |---|---|---|
-| 会话面板 | 侧栏底部 → **会话** | 会话清单 + 标题 + 删除（移到回收站，可反悔） |
+| 会话面板 | 侧栏底部 → **会话** | 只列主会话 + 标题 + 删除（主会话连同子代理一起移到回收站，可反悔） |
 | 个性化 | 侧栏底部 → **个性化** | 称呼 / 名字 / 风格 / 长期指令 / 人设，**只有你能写** |
 | 记忆面板 | 侧栏底部 → **记忆** | 共享 + 每个工作区一组，模型提议、你点头才落库 |
 | `lifecycle_memory_propose` | 模型调用 | 写入提议：只进「待确认」队列，你接受才落库 |
@@ -75,6 +75,10 @@ Plugins → Add plugin → 选本目录
 **标题**从会话日志的 `session/title` 事件读（拼接 zstd 帧按帧解，取 `seq` 最大的那个）；
 读不到就显示短 id。列表里永远带短 id，方便和 URL、日志对得上。
 
+**只收录主会话**：会话头 `origin: "subagent"`（或没有 origin 且 `delegationDepth > 0`）的子代理会话
+不进入面板；`side`、`rewind` 和普通 fork（无 origin）仍算独立主会话。主会话列表与宿主
+`workspace.json` 的 `sessionIds` 口径一致，不会把子代理误报成失效记录。
+
 **目录名有两种**：本机新建是 `session-<uuid>`，**从 App 消息历史导入的会话是裸 `<uuid>`**。
 两种都认——只认前者会把整批导入的会话当成“磁盘上没有”，在面板里看不见，
 还会被误报成「失效记录」。
@@ -84,8 +88,9 @@ Plugins → Add plugin → 选本目录
 | 步骤 | 做什么 |
 |---|---|
 | 1 | 目录 `rename` 到 `lifecycle-cache/trash/<时间戳>__<工作区>__session-<id>/`，搬回即可恢复 |
+| 1.5 | **级联**：删除主会话时，按 `parentSession` 递归把它所有后代子代理会话一起移进回收站；任一目标被当前会话占用或最近有写入则整棵拒绝，迁移中途失败会回滚已搬目录 |
 | 2 | 两道护栏：拒绝当前会话；最近 `sessionDeleteMinIdleMs`（默认 **2 分钟**）内写过的一律拒绝 |
-| 3 | 摘掉宿主工作区索引（`workspace.json` 的 `sessionIds`）+ 删投影缓存，否则侧栏还会显示 |
+| 3 | 对每个被删会话摘掉宿主工作区索引（`workspace.json` 的 `sessionIds`）+ 删投影缓存，否则侧栏还会显示 |
 | 4 | 通知客户端移除该行（`api-session/removed`），并刷新会话/工作区列表 |
 
 删除会话不再触发任何本地模型 / 缓存清理（0.29.0 起）。
@@ -299,7 +304,7 @@ Plugins → Add plugin → 选本目录
 | `lib/host/maintenance.js` | 自动大扫除合并：阈值检查 / LLM 整理 / 防抖与定时（D61） |
 | `lib/host/tools.js` | 五个记忆工具定义与文本渲染 |
 | `lib/host/web-api.js` | UI 的 HTTP 面：认证 → 路由 |
-| `lib/host/session-store.js` | 会话清单与「移到回收站」：uuid 收敛、空闲窗口、占用检测、标题读取 |
+| `lib/host/session-store.js` | 会话清单与「移到回收站」：uuid 收敛、空闲窗口、占用检测、标题/会话头读取、子代理过滤与级联回收 |
 | `lib/host/profile-store.js` | 用户设定：校验、原子写、渲染 prompt 片段 |
 | `lib/host/proposal-store.js` | 模型提议队列：去重、上限、接受/拒绝 |
 | `lib/core/memory-store.js` | 记忆条目：归属裁决 / 消重 / 升级 / 注入预算 / 检索 |
@@ -314,7 +319,7 @@ Plugins → Add plugin → 选本目录
 ## 测试
 
 ```bash
-node --test --test-isolation=none   # 180 项，180 pass / 0 skip
+node --test --test-isolation=none   # 185 项，185 pass / 0 skip
 ```
 
 覆盖：M/N 记忆归属与消重，G 写入/检索/使用说明，Q 注入排序与丢弃可见，H 宿主接入（含 DSH 0.4 工作区环境），
@@ -327,6 +332,6 @@ U web 传输层（认证 / 路由 / 错误），C Client 半边。
 
 更多取舍见 [`docs/DECISIONS.md`](docs/DECISIONS.md)（0.29.0 看 **D55 / D56**，0.30.0 看 **D57**，
 提示词闭环看 **D58**，压缩摘要看 **D59**，本地 embedding 看 **D60**，大扫除/历史清理看 **D61**，
-压缩触发整理看 **D63 / D64**）。
+压缩触发整理看 **D63 / D64**，子代理会话过滤/级联删除看 **D65**）。
 
 MIT © ccr-wer

@@ -37,7 +37,7 @@ window.__ModuleLoader__.load({
       'panel.button': '会话',
       'panel.title': '会话',
       'panel.heading': '会话（删除 = 移到回收站）',
-      'panel.hint': '删除会把整个会话目录移到回收站，需要时可原样搬回；最近有写入的会话会被拒绝。',
+      'panel.hint': '只列出主会话；删除会把主会话连同其子代理会话一起移到回收站，需要时可原样搬回；最近有写入的会话会被拒绝。',
       'panel.loading': '读取会话列表…',
       'panel.empty': '没有找到会话目录。',
       'panel.error': '读取失败：{message}',
@@ -49,6 +49,7 @@ window.__ModuleLoader__.load({
       'panel.cancel': '取消',
       'panel.deleting': '删除中…',
       'panel.trashed': '已移到回收站。',
+      'panel.trashedWithSubagents': '已移到回收站（含 {n} 个子代理会话）。',
       'panel.close': '关闭',
       'panel.refresh': '刷新',
       'panel.unknown': '未知',
@@ -137,7 +138,7 @@ window.__ModuleLoader__.load({
       'panel.button': 'Sessions',
       'panel.title': 'Sessions',
       'panel.heading': 'Sessions (delete = move to trash)',
-      'panel.hint': 'Deleting moves the whole session folder to the trash so it can be moved back; sessions written recently are refused.',
+      'panel.hint': 'Only main sessions are listed; deleting moves the main session together with its subagent sessions to the trash so they can be moved back; sessions written recently are refused.',
       'panel.loading': 'Loading sessions…',
       'panel.empty': 'No session folders found.',
       'panel.error': 'Read failed: {message}',
@@ -149,6 +150,7 @@ window.__ModuleLoader__.load({
       'panel.cancel': 'Cancel',
       'panel.deleting': 'Deleting…',
       'panel.trashed': 'Moved to the trash.',
+      'panel.trashedWithSubagents': 'Moved to the trash (including {n} subagent sessions).',
       'panel.close': 'Close',
       'panel.refresh': 'Refresh',
       'panel.unknown': 'unknown',
@@ -498,9 +500,13 @@ window.__ModuleLoader__.load({
           setBusyId(session.id);
           setOutcome(null);
           try {
-            await request('POST', '/sessions/delete', { id: session.id, confirm: true });
+            const result = await request('POST', '/sessions/delete', { id: session.id, confirm: true });
+            const subagentCount = Number(result?.subagentCount) || 0;
             if (alive.current) {
-              setOutcome({ ok: true, text: t('panel.trashed') });
+              setOutcome({
+                ok: true,
+                text: subagentCount > 0 ? t('panel.trashedWithSubagents', { n: subagentCount }) : t('panel.trashed'),
+              });
               setPendingId(null);
             }
             await load();

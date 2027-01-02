@@ -5,7 +5,15 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 
-import { listSessions, resolveSession, trashSession, isValidSessionId, readSessionTitle } from '../lib/host/session-store.js';
+import {
+  listSessions,
+  resolveSession,
+  trashSession,
+  isValidSessionId,
+  readSessionTitle,
+  readSessionHeader,
+  normalizeSessionId,
+} from '../lib/host/session-store.js';
 
 // Z 系列：会话清单与“移到回收站”。
 // 判定都在文件系统层面，所以用真目录真文件，不用 mock。
@@ -109,6 +117,126 @@ test('Z8 sessions 根不存在时清单为空而不是抛错', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-sessions-empty-'));
   assert.deepEqual(listSessions(path.join(root, 'missing')), []);
   assert.equal(resolveSession(path.join(root, 'missing'), UUID_A), null);
+});
+
+// ---- 子代理会话：默认不收录，删主会话连带回收站 ----
+
+function makeSubagentRoot() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-sessions-sub-'));
+  const sessionsDir = path.join(root, 'sessions');
+  const trashDir = path.join(root, 'lifecycle-cache', 'trash');
+  const ids = {
+    main: '11111111-1111-4111-8111-111111111111',
+    child: '22222222-2222-4222-8222-222222222222',
+    grand: '33333333-3333-4333-8333-333333333333',
+    side: '44444444-4444-4444-8444-444444444444',
+    fork: '55555555-5555-4555-8555-555555555555',
+    other: '66666666-6666-4666-8666-666666666666',
+  };
+  const past = new Date(Date.now() - 60 * 60 * 1000);
+  const add = ({ id, ws = 'ws-a', dirName = `session-${id}`, header = {}, fresh = false }) => {
+    const dir = path.join(sessionsDir, ws, dirName);
+    fs.mkdirSync(dir, { recursive: true });
+    const line =
+      JSON.stringify({
+        type: 'session',
+        version: 4,
+        id: `session-${id}`,
+        createdAt: Date.now() - 3600000,
+        cwd: 'C:\\ws\\a',
+        isSeeded: false,
+        delegationDepth: 0,
+        ...header,
+      }) + '\n';
+    const file = path.join(dir, 'session.v4.jsonl.zstd');
+    fs.writeFileSync(file, zlib.zstdCompressSync(Buffer.from(line, 'utf8')));
+    const time = fresh ? new Date() : past;
+    fs.utimesSync(file, time, time);
+    return dir;
+  };
+  add({ id: ids.main });
+  add({ id: ids.child, dirName: ids.child, header: { origin: 'subagent', parentSession: `session-${ids.main}`, delegationDepth: 1 } });
+  add({ id: ids.grand, dirName: ids.grand, header: { origin: 'subagent', parentSession: ids.child, delegationDepth: 2 } });
+  add({ id: ids.side, header: { origin: 'side', parentSession: `session-${ids.main}`, delegationDepth: 1 } });
+  add({ id: ids.fork, header: { parentSession: `session-${ids.main}` } });
+  add({ id: ids.other, ws: 'ws-b' });
+  return { root, sessionsDir, trashDir, ids, add };
+}
+
+test('Z10 会话清单默认排除子代理，保留主会话/side/fork；includeSubagents 可全量列出', () => {
+  const { sessionsDir, ids } = makeSubagentRoot();
+  const listed = listSessions(sessionsDir).map((s) => s.id).sort();
+  assert.deepEqual(listed, [ids.main, ids.side, ids.fork, ids.other].sort());
+  const all = listSessions(sessionsDir, { includeSubagents: true });
+  assert.equal(all.length, 6);
+  const child = all.find((s) => s.id === ids.child);
+  assert.equal(child.isSubagent, true);
+  assert.equal(child.parentSession, `session-${ids.main}`);
+  assert.equal(child.delegationDepth, 1);
+  const mainDir = path.join(sessionsDir, 'ws-a', `session-${ids.main}`);
+  assert.equal(readSessionHeader(mainDir).id, `session-${ids.main}`);
+  assert.equal(normalizeSessionId(`session-${ids.main}`), ids.main);
+});
+
+test('Z11 删除主会话：主会话连同所有后代子代理一起进回收站，side/fork 与其它主会话不动', async () => {
+  const { sessionsDir, trashDir, ids } = makeSubagentRoot();
+  const result = await trashSession({ sessionsDir, trashDir, id: ids.main });
+  assert.equal(result.moved, true);
+  assert.equal(result.code, 'trashed');
+  assert.equal(result.movedIds.length, 3);
+  assert.equal(result.session.id, ids.main);
+  assert.equal(result.trashed.find((item) => item.id === ids.child).isSubagent, true);
+  assert.equal(result.trashed.find((item) => item.id === ids.grand).isSubagent, true);
+  for (const gone of [ids.main, ids.child, ids.grand]) {
+    const dir = gone === ids.main
+      ? path.join(sessionsDir, 'ws-a', `session-${gone}`)
+      : path.join(sessionsDir, 'ws-a', gone);
+    assert.equal(fs.existsSync(dir), false, `${gone} 应已移走`);
+  }
+  assert.equal(fs.existsSync(path.join(sessionsDir, 'ws-a', `session-${ids.side}`)), true);
+  assert.equal(fs.existsSync(path.join(sessionsDir, 'ws-a', `session-${ids.fork}`)), true);
+  assert.equal(fs.existsSync(path.join(sessionsDir, 'ws-b', `session-${ids.other}`)), true);
+  for (const item of result.trashed) assert.equal(fs.existsSync(item.trashPath), true);
+});
+
+test('Z12 当前会话在子代理里：拒绝删除整棵主会话树，目录一个都不动', async () => {
+  const { sessionsDir, trashDir, ids } = makeSubagentRoot();
+  const result = await trashSession({ sessionsDir, trashDir, id: ids.main, currentSessionId: ids.grand });
+  assert.equal(result.moved, false);
+  assert.equal(result.code, 'is_current');
+  assert.equal(fs.existsSync(path.join(sessionsDir, 'ws-a', `session-${ids.main}`)), true);
+  assert.equal(fs.existsSync(path.join(sessionsDir, 'ws-a', ids.child)), true);
+  assert.equal(fs.existsSync(path.join(sessionsDir, 'ws-a', ids.grand)), true);
+});
+
+test('Z13 任一子代理最近有写入：整棵主会话树判 busy，不留下半删状态', async () => {
+  const { sessionsDir, trashDir, ids, add } = makeSubagentRoot();
+  // 重写 grand 为刚刚写入，触发 minIdle 守卫
+  const grandDir = path.join(sessionsDir, 'ws-a', ids.grand);
+  fs.writeFileSync(
+    path.join(grandDir, 'session.v4.jsonl.zstd'),
+    zlib.zstdCompressSync(
+      Buffer.from(
+        JSON.stringify({
+          type: 'session',
+          version: 4,
+          id: `session-${ids.grand}`,
+          cwd: 'C:\\ws\\a',
+          isSeeded: false,
+          origin: 'subagent',
+          parentSession: ids.child,
+          delegationDepth: 2,
+        }) + '\n',
+      ),
+    ),
+  );
+  const result = await trashSession({ sessionsDir, trashDir, id: ids.main, minIdleMs: 60 * 60 * 1000 });
+  assert.equal(result.moved, false);
+  assert.equal(result.code, 'busy');
+  assert.equal(fs.existsSync(path.join(sessionsDir, 'ws-a', `session-${ids.main}`)), true);
+  assert.equal(fs.existsSync(path.join(sessionsDir, 'ws-a', ids.child)), true);
+  assert.equal(fs.existsSync(grandDir), true);
+  void add;
 });
 
 // ---- 标题：阅读会话日志里的 session/title 事件 ----

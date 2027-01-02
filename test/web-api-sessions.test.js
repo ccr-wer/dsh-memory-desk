@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 
 import { registerWebApi, ROUTE_BASE } from '../lib/host/web-api.js';
 
@@ -275,6 +276,69 @@ test('W11 工作区索引“不可用”与“空索引”要分开：不可用�
   const repaired = await call(route, makeReq({ method: 'POST', url: `${ROUTE_BASE}/sessions/repair`, body: '{}' }));
   assert.equal(repaired.statusCode, 503);
   assert.equal(repaired.json().code, 'workspace_unavailable');
+});
+
+test('W12 删除主会话连同子代理：全部摘索引/清投影缓存/通知客户端，列表只出主会话', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lc-web-sub-'));
+  const sessionsDir = path.join(root, 'sessions');
+  const trashDir = path.join(root, 'lifecycle-cache', 'trash');
+  const main = '77777777-7777-4777-8777-777777777777';
+  const child = '88888888-8888-4888-8888-888888888888';
+  const past = new Date(Date.now() - 60 * 60 * 1000);
+  const add = (ws, dirName, header) => {
+    const dir = path.join(sessionsDir, ws, dirName);
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'session.v4.jsonl.zstd');
+    fs.writeFileSync(
+      file,
+      zlib.zstdCompressSync(
+        Buffer.from(
+          JSON.stringify({ type: 'session', version: 4, cwd: 'C:\\ws\\a', isSeeded: false, delegationDepth: 0, ...header }) + '\n',
+        ),
+      ),
+    );
+    fs.utimesSync(file, past, past);
+  };
+  add('ws-a', `session-${main}`, { id: `session-${main}` });
+  add('ws-a', child, { id: `session-${child}`, origin: 'subagent', parentSession: `session-${main}`, delegationDepth: 1 });
+
+  const { runtime } = fakeRuntime();
+  const detached = [];
+  const notified = [];
+  const cacheDir = path.join(root, 'storages', 'session_projcache', 'sessions');
+  fs.mkdirSync(cacheDir, { recursive: true });
+  for (const id of [main, child]) fs.writeFileSync(path.join(cacheDir, `session-${id}.json`), '{}');
+  const route = captureRoute({
+    runtime,
+    connection: ownerConnection(),
+    sessionsDir,
+    trashDir,
+    rootDir: root,
+    workspaceHooks: {
+      listIndex: () => [{ path: 'C:\\ws\\a', sessionIds: [`session-${main}`] }],
+      detachSession: async (id) => detached.push(id),
+      notifyRemoved: (id) => notified.push(id),
+    },
+  });
+
+  const listed = await call(route, makeReq());
+  assert.deepEqual(listed.json().result.sessions.map((s) => s.id), [main], '子代理不进会话面板');
+
+  const res = await call(
+    route,
+    makeReq({ method: 'POST', url: `${ROUTE_BASE}/sessions/delete`, body: JSON.stringify({ id: main, confirm: true }) }),
+  );
+  assert.equal(res.statusCode, 200);
+  const result = res.json().result;
+  assert.deepEqual(result.movedIds.sort(), [main, child].sort());
+  assert.equal(result.subagentCount, 1);
+  assert.deepEqual(detached.sort(), [main, child].sort());
+  assert.deepEqual(notified.sort(), [main, child].sort());
+  for (const id of [main, child]) {
+    assert.equal(fs.existsSync(path.join(cacheDir, `session-${id}.json`)), false);
+  }
+  assert.equal(fs.existsSync(path.join(sessionsDir, 'ws-a', `session-${main}`)), false);
+  assert.equal(fs.existsSync(path.join(sessionsDir, 'ws-a', child)), false);
 });
 
 test('W12 工作区索引为空数组（真的一个工作区都没有）时不算不可用', async () => {

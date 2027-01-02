@@ -1386,6 +1386,40 @@ bundle 被 skip（enabled=false）。
 
 **发布**：D64 随 **0.32.3** 发布；本机 profile 依赖、lockfile 与安装副本已对齐 0.32.3。
 
+## D65. 会话面板只收录主会话，删除主会话级联删除子代理（待发布）
+
+**触发**：用户发现会话面板把子代理会话也收录进去了，要求只收录主会话；删除主会话时连同子代理一起删除。
+
+**现状核查**（DSH 0.4.0-rc.2，`.dsh/sessions` 98 个会话）：
+
+- 会话头（首行 JSON）里主会话 `delegationDepth: 0` 且无 `origin`；子代理会话
+  `origin: "subagent"`、`parentSession: "session-<父id>"`、`delegationDepth >= 1`
+  （本机 46 个主会话 + 52 个子代理；zhu ti 工作区 3 主 + 47 子代理）。
+- `side` / 普通 fork 也可能带 `parentSession`，但不是子代理，不能跟着删。
+- 宿主 `workspace.json` 的 `sessionIds` 只有 46 个主会话，和过滤后的列表 46 条完全一致，
+  不会产生新的孤儿记录。
+
+**改动**：
+
+1. `lib/host/session-store.js`：新增 `readSessionHeader()`（只读首 64KB、解首帧并缓存）、
+   `normalizeSessionId()`、`isSubagentHeader()`；`listSessions(sessionsDir, { includeSubagents = false })`
+   默认过滤子代理（`origin === 'subagent'`，或无 origin 时 `delegationDepth > 0`）；
+   `resolveSession()` 也带 origin/parentSession/delegationDepth/isSubagent。
+2. `trashSession()` 级联：只有 `isSubagent` 的会话按 `parentSession`（归一化去 `session-` 前缀）
+   递归加入删除树，`side`/`rewind`/普通 fork 不动；删除前统一检查 currentSessionId 与每个目标的
+   `minIdleMs`，任一占用即整棵拒绝；逐个 `rename` 到回收站，中途失败回滚已搬目录；返回
+   `movedIds` / `trashed`（保留原有 `session` / `trashPath` 兼容）。
+3. `lib/host/web-api.js`：删除成功后对 `trashed` 中每个会话逐个 `detachSession`、清投影缓存、
+   `notifyRemoved`；响应增加 `movedIds` 与 `subagentCount`。
+4. `client.js`：会话面板文案说明只列主会话、删除连同子代理；成功提示按 `subagentCount`
+   显示「已移到回收站（含 N 个子代理会话）」，中英文案同步。
+5. 测试：`session-store.test.js` 新增 Z10–Z13（过滤、级联、当前子代理拒删、busy 整棵拒绝），
+   `web-api-sessions.test.js` 新增 W12（列表过滤 + 级联摘索引/清缓存/通知）；
+   全量 **185 项 185 pass**。
+
+**验证状态**：已用真实 `.dsh/sessions` 只读验证面板口径 46/98、与工作区索引 46 条完全一致；
+已同步到本机 profile 并重载。真实 UI 删除操作尚未手动点击验收。
+
 ## T11. 非 macOS 尚未做过真机显存断言
 
 采样器补齐后，Windows/Linux 的解析逻辑有单元测试覆盖，但**没有在真机上验证过“删除会话 -> 显存真的掉下来”**。V2/V2b 在非 macOS 上 skip，这是目前唯一跑过真实下降断言的平台。
