@@ -239,6 +239,22 @@ test('Z13 任一子代理最近有写入：整棵主会话树判 busy，不留�
   void add;
 });
 
+test('Z14 readSessionHeader 在多帧日志（含截断尾帧）下只解首帧', () => {
+  const { root } = makeSubagentRoot();
+  const dir = path.join(root, 'multi');
+  fs.mkdirSync(dir, { recursive: true });
+  const header = JSON.stringify({ type: 'session', version: 4, id: `session-${UUID_A}`, cwd: 'C:\\ws', isSeeded: false, delegationDepth: 0 }) + '\n';
+  const extra = zlib.zstdCompressSync(Buffer.from(JSON.stringify({ type: 'turn/start', turn: 1 }) + '\n'));
+  const truncated = zlib.zstdCompressSync(Buffer.from(JSON.stringify({ type: 'turn/end', turn: 1 }) + '\n')).subarray(0, 5);
+  fs.writeFileSync(
+    path.join(dir, 'session.v4.jsonl.zstd'),
+    Buffer.concat([zlib.zstdCompressSync(Buffer.from(header)), extra, truncated]),
+  );
+  const parsed = readSessionHeader(dir);
+  assert.equal(parsed?.id, `session-${UUID_A}`);
+  assert.equal(parsed?.delegationDepth, 0);
+});
+
 // ---- 标题：阅读会话日志里的 session/title 事件 ----
 
 function writeTitleLog(dir, entries, { zstd = false } = {}) {

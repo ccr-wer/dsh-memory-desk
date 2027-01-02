@@ -319,7 +319,7 @@ Plugins → Add plugin → 选本目录
 ## 测试
 
 ```bash
-node --test --test-isolation=none   # 185 项，185 pass / 0 skip
+node --test --test-isolation=none   # 186 项，186 pass / 0 skip
 ```
 
 覆盖：M/N 记忆归属与消重，G 写入/检索/使用说明，Q 注入排序与丢弃可见，H 宿主接入（含 DSH 0.4 工作区环境），

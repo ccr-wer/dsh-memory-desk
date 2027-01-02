@@ -1420,6 +1420,21 @@ bundle 被 skip（enabled=false）。
 **验证状态**：已用真实 `.dsh/sessions` 只读验证面板口径 46/98、与工作区索引 46 条完全一致；
 已同步到本机 profile 并重载。真实 UI 删除操作尚未手动点击验收。
 
+**实测问题与修复（2027-01-02 23:00–23:10）**：
+
+- 用户真实删除主会话 `f10dd0df`、`a3837495` 时，只搬走了主会话，子代理（36 / 10 个）留在
+  `sessions/`；面板也仍显示子代理。根因不是缓存，而是宿主 **Electron 的 Node 24.22**
+  对 `zlib.zstdDecompressSync(带截断尾帧的 64KB 前缀)` 抛 `Z_BUF_ERROR`（本地 Node 24.16
+  会忽略尾帧而不抛）。`readSessionHeader` 的 try/catch 把异常吞成 `null`，于是所有会话都被
+  当成非子代理，`isSubagentHeader` 永远 false，过滤与级联同时失效。
+- 修复：`readSessionHeader` 按 zstd 魔数切出**第一帧**再解压，不再把后续帧喂给解压器；
+  新增 Z14（多帧 + 截断尾帧）测试；全量 **186 项 186 pass**。
+- 已用 DSH 自带 Electron Node（`ELECTRON_RUN_AS_NODE=1`）验证安装副本：`readSessionHeader`
+  返回真实头、`listSessions` 44 主 / 15 子代理正确隐藏；用真实会话头在临时目录模拟删除
+  `a3837495` 一次搬走 11 个（主 + 10 子代理）。
+- 两次遗漏的子代理已手动补移到对应回收站批次（`f10dd0df` 批次 37 个、`a3837495` 批次 11 个），
+  当前 `sessions/` 孤儿 0；`49ca126f`（现存主会话 `13ed8c20` 的子代理）单独在回收站待定。
+
 ## T11. 非 macOS 尚未做过真机显存断言
 
 采样器补齐后，Windows/Linux 的解析逻辑有单元测试覆盖，但**没有在真机上验证过“删除会话 -> 显存真的掉下来”**。V2/V2b 在非 macOS 上 skip，这是目前唯一跑过真实下降断言的平台。
