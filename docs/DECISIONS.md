@@ -1359,6 +1359,31 @@ bundle 被 skip（enabled=false）。
 
 **发布**：D63 随 **0.32.2** 发布；本机 profile 依赖、lockfile 与安装副本已对齐 0.32.2。
 
+## D64. 修复压缩触发整理跟随会话模型导致高推理档吃光预算（待发布）
+
+**现象**：0.32.2 上线后，`zhu ti` 会话在 2027-01-02 10:02（UTC 02:02:37）成功压缩
+（`compaction/summary` + 无 error 的 `compaction/end`，当时活跃记忆约 24 条 > `compactionMinEntries=8`），
+压缩摘要正常写入，但**没有产生 `maintenance` 整理条目**。
+
+**根因**：压缩触发时 listener 取 `session.requestHeader().config` 作为整理路由；当时会话
+最后请求模型是 `workbuddy / glm-5.3-flash`（固定高推理档，`dsh-workbuddy-lite` 对单档模型不暴露
+`reasoning.efforts`，无法降档）。`consolidateEntriesWithLlm` 只给 `maxTokens=8192`，
+推理块把预算全部耗尽 → `stream len=0` + `max-tokens`，收紧重试仍是 8192 → 再次失败；
+只在运行时 diagnostics 留痕，用户侧表现为“压缩了但没整理”。
+
+**修复**：
+
+1. 压缩/turn 触发不再跟随聊天会话模型；统一用 `config.maintenance.provider/model` 或宿主默认模型
+   （`agentDefaultModel.currentSelection()`，兜底 `runtime.lastSummaryRoute`）。
+2. `consolidateEntriesWithLlm` 调用前取模型元数据；已知 `defaultMaxTokens` 时，初试 `maxTokens`
+   至少 24576（模型上限内），`max-tokens` 重试提高到上限 32768（无元数据时重试 16384）；
+   有可选项时仍传最低 `reasoningEffort`。
+3. 新增 MT13：模拟固定高推理档模型 + 会话 `workbuddy/glm-5.3-flash`，验证不跟随会话模型、
+   留足 token 并重试成功；全量 **180 项 180 pass**。
+
+**验证状态**：已把修复同步到本机 profile 并重载；等待下一次真实会话压缩触发后核对
+`typed.json` 是否出现新的 `maintenance` 整理条目（当前尚未在真实压缩事件上复验）。
+
 ## T11. 非 macOS 尚未做过真机显存断言
 
 采样器补齐后，Windows/Linux 的解析逻辑有单元测试覆盖，但**没有在真机上验证过“删除会话 -> 显存真的掉下来”**。V2/V2b 在非 macOS 上 skip，这是目前唯一跑过真实下降断言的平台。

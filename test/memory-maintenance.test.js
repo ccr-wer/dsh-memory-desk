@@ -373,3 +373,55 @@ test('MT12 整理输出有总字数预算；max-tokens 时收紧目标重试一�
   assert.match(calls[1].system, /最多 5 条，每条不超过 180 个字符/);
   assert.equal(runtime.memory.list({ scope: 'workspace', workspaceId: 'ws-a' }).length, 2);
 });
+
+test('MT13 固定高推理档模型留足 token，压缩触发不跟随会话模型', async () => {
+  const runtime = makeRuntime({
+    maintenance: {
+      maxEntries: 100,
+      maxBytes: 999999,
+      compactionMinEntries: 2,
+      debounceMs: 0,
+      checkIntervalMs: 0,
+      checkOnStart: false,
+    },
+  });
+  for (const text of ['一', '二', '三']) runtime.memory.addUserEntry({ scope: 'workspace', workspaceId: 'ws-a', text });
+  const calls = [];
+  let first = true;
+  const llm = {
+    async resolveModelInfo() {
+      // 固定高推理档模型：没有 reasoning.efforts 可降档，但 defaultMaxTokens 足够大
+      return { defaultMaxTokens: 32768 };
+    },
+    stream(options) {
+      calls.push(options);
+      const truncated = first;
+      first = false;
+      return (async function* () {
+        if (truncated) {
+          yield { type: 'finish', reason: { kind: 'max-tokens' } };
+          return;
+        }
+        yield { type: 'text-delta', index: 0, text: JSON.stringify(['合并一', '合并二']) };
+        yield { type: 'finish', reason: { kind: 'stop' } };
+      })();
+    },
+  };
+  const ctx = makeCtx({ llm });
+  const dispose = installMemoryMaintenance(ctx, runtime);
+  const session = {
+    id: 's1',
+    header: { cwd: 'ws-a' },
+    requestHeader: () => ({ config: { provider: 'workbuddy', model: 'glm-5.3-flash', reasoningEffort: 'high' } }),
+  };
+  ctx.listeners[0].listener(session, { type: 'compaction/end', data: { compactionId: 'c1' } });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await dispose.waitIdle();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].provider, 'p', '不跟随聊天会话的 workbuddy/glm-5.3-flash');
+  assert.equal(calls[0].model, 'm');
+  assert.equal(calls[0].maxTokens, 24576, '为固定高推理档留足 token');
+  assert.equal(calls[1].maxTokens, 32768, 'max-tokens 重试再提高预算到模型上限');
+  assert.equal(runtime.memory.list({ scope: 'workspace', workspaceId: 'ws-a' }).length, 2);
+  dispose();
+});
